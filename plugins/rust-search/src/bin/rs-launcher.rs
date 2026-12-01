@@ -727,7 +727,7 @@ unsafe fn text_changed(h: HWND) {
 unsafe fn apply_style(main: HWND) {
     let scale = st(|s| s.scale);
     let font = |px: i32, weight: i32, face: &str| {
-        CreateFontW(-((px as f32 * scale).round() as i32), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, CLEARTYPE_QUALITY as _, 0, wide(face).as_ptr()) as isize
+        CreateFontW(-((px as f32 * scale).round() as i32), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, winrust_common::style::TEXT_QUALITY as _, 0, wide(face).as_ptr()) as isize
     };
     let face = ui_face();
     let fonts = [font(22, 400, face), font(16, 600, face), font(13, 400, face), font(20, 400, winrust_common::style::icon_face()), font(12, 400, face)];

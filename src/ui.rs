@@ -57,7 +57,7 @@ impl Ui {
         }
     }
     unsafe fn font(&self, size: f32, weight: i32, face: &str) -> HFONT {
-        CreateFontW(-self.px(size), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, wide(face).as_ptr())
+        CreateFontW(-self.px(size), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, winrust_common::style::TEXT_QUALITY as _, 0, wide(face).as_ptr())
     }
     unsafe fn text_in(&self, s: &str, b: Box4, size: f32, weight: i32, color: u32, flags: u32, face: &str) {
         let f = self.font(size, weight, face);
@@ -1083,7 +1083,7 @@ unsafe fn paint_lang_list(h: HWND) {
     let pad = (4.0 * s) as i32;
     let ih = (LANG_ITEM_H * s) as i32;
     let hover = LANG_HOVER.get();
-    let font = CreateFontW(-(13.0 * s) as i32, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, wide(winrust_common::style::sans_face()).as_ptr());
+    let font = CreateFontW(-(13.0 * s) as i32, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, winrust_common::style::TEXT_QUALITY as _, 0, wide(winrust_common::style::sans_face()).as_ptr());
     for (i, l) in LANGS.iter().enumerate() {
         let r = RECT { left: (4.0 * s) as i32, top: pad + ih * i as i32, right: rc.right - (4.0 * s) as i32, bottom: pad + ih * (i as i32 + 1) };
         if i == hover {
@@ -1098,7 +1098,7 @@ unsafe fn paint_lang_list(h: HWND) {
         let mut tr = r;
         DrawTextW(dc, wide(l.name()).as_ptr(), -1, &mut tr, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
         if cur {
-            let icon = CreateFontW(-(12.0 * s) as i32, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, wide(winrust_common::style::icon_face()).as_ptr());
+            let icon = CreateFontW(-(12.0 * s) as i32, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, winrust_common::style::TEXT_QUALITY as _, 0, wide(winrust_common::style::icon_face()).as_ptr());
             let fi = SelectObject(dc, icon);
             let mut tr = r;
             DrawTextW(dc, wide("\u{E73E}").as_ptr(), -1, &mut tr, DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
