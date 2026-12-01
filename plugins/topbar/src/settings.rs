@@ -175,13 +175,17 @@ pub(crate) unsafe fn buttons_page() {
         fly::MItem::new(t!("Вместе с кнопками программ", "With the app buttons", ja: "アプリのボタンと一緒", pt: "Junto com os botões dos aplicativos", zh: "与应用按钮在一起")).on(!st::start_left()),
         fly::MItem::new(t!("Отдельно, в самом углу", "On its own, in the corner", ja: "単独で隅に配置", pt: "Sozinho, no canto", zh: "单独放在角落")).on(st::start_left()),
         fly::MItem::head(t!("Ещё", "Extra", ja: "その他", pt: "Extras", zh: "其他")),
+        fly::MItem::new(t!("Кнопка поиска", "Search button", ja: "検索ボタン", pt: "Botão de pesquisa", zh: "搜索按钮")).on(crate::search_shown()),
+        fly::MItem::new(t!("Кнопка представления задач", "Task View button", ja: "タスク ビュー ボタン", pt: "Botão Visão de Tarefas", zh: "任务视图按钮")).on(crate::taskview_shown()),
         fly::MItem::new(t!("Кнопки перезагрузки и выключения", "Restart and shut down buttons", ja: "再起動とシャットダウンのボタン", pt: "Botões de reiniciar e desligar", zh: "重启和关机按钮")).on(crate::power_shown()),
     ];
     gear_page("\u{E8A9}", t!("Кнопки на панели", "Buttons on the bar", ja: "バーのボタン", pt: "Botões na barra", zh: "任务栏按钮"), t!("Где они стоят и какие видны", "Where they sit and which are shown", ja: "ボタンの位置と表示するもの", pt: "Onde ficam e quais aparecem", zh: "按钮的位置以及显示哪些"), items, |i| {
         match i {
             2 | 3 => st::set_align_left(i == 3),
             5 | 6 => st::set_start_left(i == 6),
-            8 => crate::set_power_shown(!crate::power_shown()),
+            8 => crate::set_search_shown(!crate::search_shown()),
+            9 => crate::set_taskview_shown(!crate::taskview_shown()),
+            10 => crate::set_power_shown(!crate::power_shown()),
             _ => return style_menu(),
         }
         relook(true);
@@ -333,6 +337,9 @@ pub(crate) unsafe fn reset_page() {
     gear_page("\u{E777}", t!("Сбросить всё?", "Reset everything?", ja: "すべてをリセットしますか?", pt: "Restaurar tudo?", zh: "全部重置？"), t!("Тема, цвета, панель. Сохранённые виды останутся", "Theme, colors, bar. Saved looks stay", ja: "テーマ、色、バー。保存した外観は残ります", pt: "Tema, cores, barra. As aparências salvas permanecem", zh: "主题、颜色、任务栏。已保存的外观保留"), items, |i| {
         if i == 0 {
             i18n::style::reset_all();
+            crate::set_search_shown(true);
+            crate::set_taskview_shown(true);
+            crate::set_power_shown(true);
             relook(true);
         }
         style_menu();
