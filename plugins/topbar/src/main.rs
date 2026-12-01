@@ -1973,14 +1973,29 @@ unsafe fn fs_update(hwnd: HWND) {
     let now = now_ms();
     let sh = GetSystemMetrics(SM_CYSCREEN);
     let sw = GetSystemMetrics(SM_CXSCREEN);
-    let over = if vert() {
-        if i18n::style::side() == i18n::style::Side::Left { pt.x <= 0 || (pt.x < bar_h() && BAR_P.get() > 0.0) } else { pt.x >= sw - 1 || (pt.x >= sw - bar_h() && BAR_P.get() > 0.0) }
-    } else if at_top() { pt.y <= 0 || (pt.y < bar_h() && BAR_P.get() > 0.0) } else { pt.y >= sh - 1 || (pt.y >= sh - bar_h() - dock_gap() && BAR_P.get() > 0.0) };
-    let edge_show = fs && FS_OFF.get() == 0 && (fly::any_open() || (over && !d3d_fullscreen()));
+    // Ignore raw edge triggers during fullscreen transitions; they can pull the bar over a game.
+    let near_fs = FULLSCREEN.load(Relaxed) || FS_OFF.get() != 0 || fs;
+    let d3d = near_fs && d3d_fullscreen();
+    let bar_visible = BAR_P.get() > 0.0;
+    let raw_edge = if vert() {
+        if i18n::style::side() == i18n::style::Side::Left { pt.x <= 0 } else { pt.x >= sw - 1 }
+    } else if at_top() {
+        pt.y <= 0
+    } else {
+        pt.y >= sh - 1
+    };
+    let over = (raw_edge && !near_fs) || (bar_visible && if vert() {
+        if i18n::style::side() == i18n::style::Side::Left { pt.x < bar_h() } else { pt.x >= sw - bar_h() }
+    } else if at_top() {
+        pt.y < bar_h()
+    } else {
+        pt.y >= sh - bar_h() - dock_gap()
+    });
+    let edge_show = fs && FS_OFF.get() == 0 && (fly::any_open() || (over && !d3d));
     if EDGE_SHOW.swap(edge_show, Relaxed) != edge_show {
         bar_anim(hwnd);
     }
-    if fs || !(i18n::style::autohide() || desktop_now() || dock_covered()) || fly::any_open() || over {
+    if fs || !(i18n::style::autohide() || (!near_fs && desktop_now()) || dock_covered()) || fly::any_open() || over {
         DESK_T.set(now);
     }
     let desk = !fs && now.saturating_sub(DESK_T.get()) >= 2000;
@@ -1997,7 +2012,7 @@ unsafe fn fs_update(hwnd: HWND) {
     }
     // the 250 ms watch is only needed while the pointer decides (auto-hide, dock, desktop, bar away); otherwise
     // the foreground event, ABN_FULLSCREENAPP and the 1 s tick call this
-    let poll = i18n::style::autohide() || dock() || desktop_now() || DESK_HIDE.load(Relaxed) || FULLSCREEN.load(Relaxed) || FS_OFF.get() != 0;
+    let poll = i18n::style::autohide() || dock() || (!near_fs && desktop_now()) || DESK_HIDE.load(Relaxed) || FULLSCREEN.load(Relaxed) || FS_OFF.get() != 0;
     if FS_POLL.replace(poll) != poll {
         if poll {
             SetTimer(hwnd, 3, 250, None);
