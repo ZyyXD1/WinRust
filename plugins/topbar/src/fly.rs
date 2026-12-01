@@ -1062,7 +1062,7 @@ pub fn close() {
         GHOST.set((h, now_ms(), FIN.get()));
         KillTimer(h, 1);
         KillTimer(h, 2);
-        SetTimer(h, 3, 15, None);
+        SetTimer(h, 3, ANIM_TICK_MS, None);
     }
 }
 
@@ -1084,7 +1084,7 @@ unsafe fn anim_step(hw: HWND) {
     let now = now_ms();
     let (g, gt0, gpos) = GHOST.get();
     if hw == g {
-        let t = (now.saturating_sub(gt0) as f32 / 150.0).min(1.0);
+        let t = (now.saturating_sub(gt0) as f32 / 110.0).min(1.0);
         let q = t * t;
         SetLayeredWindowAttributes(hw, 0, ((1.0 - q) * 255.0) as u8, LWA_ALPHA);
         SetWindowPos(hw, null_mut(), gpos.0, gpos.1 + (q * sc(10) as f32) as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -1092,7 +1092,7 @@ unsafe fn anim_step(hw: HWND) {
             kill_ghost();
         }
     } else if hw == FH.get() {
-        let t = (now.saturating_sub(T0.get()) as f32 / 220.0).min(1.0);
+        let t = (now.saturating_sub(T0.get()) as f32 / 160.0).min(1.0);
         let p = 1.0 - (1.0 - t).powi(3);
         SetLayeredWindowAttributes(hw, 0, (p * 255.0) as u8, LWA_ALPHA);
         let (x, y) = FIN.get();
@@ -1196,7 +1196,7 @@ pub fn toggle(k: Kind) {
         ShowWindow(hw, SW_SHOW);
         force_fg(hw);
         SetTimer(hw, 1, 1000, None);
-        SetTimer(hw, 3, 15, None);
+        SetTimer(hw, 3, ANIM_TICK_MS, None);
     }
 }
 
@@ -1763,7 +1763,7 @@ unsafe fn paint(hw: HWND, k: Kind) {
                     for (i, n) in nets.iter().enumerate() {
                         let rc = rs[i].0;
                         // rows fade in one after another when the panel opens
-                        let t = ease(((age - 40.0 * i as f32) / 220.0).clamp(0.0, 1.0));
+                        let t = ease(((age - 20.0 * i as f32) / 160.0).clamp(0.0, 1.0));
                         if t < 1.0 {
                             BUSY.set(true);
                         }
@@ -1852,7 +1852,7 @@ unsafe fn paint(hw: HWND, k: Kind) {
             // the right-click menu unfolds downward from where it was opened
             if let Some((ssid, mx, my, t0)) = CTX.with_borrow(|c| c.clone()) {
                 let items = ctx_items(&ssid);
-                let t = ease((now_ms().saturating_sub(t0) as f32 / 150.0).min(1.0));
+                let t = ease((now_ms().saturating_sub(t0) as f32 / 120.0).min(1.0));
                 if t < 1.0 {
                     BUSY.set(true);
                 }
@@ -2046,7 +2046,7 @@ unsafe fn paint(hw: HWND, k: Kind) {
     DeleteObject(bmp);
     DeleteDC(dc);
     if BUSY.get() {
-        SetTimer(hw, 2, 16, None); // next animation frame
+        SetTimer(hw, 2, ANIM_TICK_MS, None); // next animation frame
     } else {
         KillTimer(hw, 2);
     }
