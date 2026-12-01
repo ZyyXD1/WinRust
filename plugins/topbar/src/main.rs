@@ -6,7 +6,7 @@
 use std::{
     cell::{Cell, RefCell},
     mem::{size_of, zeroed},
-    os::windows::process::CommandExt,
+    os::windows::{ffi::{OsStrExt, OsStringExt}, process::CommandExt},
     path::PathBuf,
     process::Command,
     ptr::{null, null_mut},
@@ -52,8 +52,8 @@ use windows_sys::Win32::{
         Dwm::{DwmFlush, DwmGetWindowAttribute},
         Gdi::*,
         GdiPlus::{
-            FillModeAlternate, GdipAddPathArc, GdipClosePathFigure, GdipCreateFromHDC, GdipCreatePath, GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteGraphics, GdipDeletePath, GdipFillPath, GdipSetPixelOffsetMode,
-            GdipSetSmoothingMode, GdiplusStartup, GdiplusStartupInput, GpBrush, GpGraphics, GpPath, GpSolidFill, PixelOffsetModeHalf, SmoothingModeAntiAlias,
+            FillModeAlternate, GdipAddPathArc, GdipClosePathFigure, GdipCreateBitmapFromFile, GdipCreateFromHDC, GdipCreateHICONFromBitmap, GdipCreatePath, GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteGraphics, GdipDeletePath, GdipDisposeImage, GdipFillPath, GdipSetPixelOffsetMode,
+            GdipSetSmoothingMode, GdiplusStartup, GdiplusStartupInput, GpBitmap, GpBrush, GpGraphics, GpImage, GpPath, GpSolidFill, PixelOffsetModeHalf, SmoothingModeAntiAlias,
             GdipCreatePen1, GdipDeletePen, GdipDrawArc, GdipDrawLine, GdipFillEllipse, GdipSetPenEndCap, GdipSetPenStartCap, GpPen, LineCapRound, UnitPixel,
         },
     },
@@ -215,6 +215,123 @@ static USAGE: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None); // launche
 fn appdata_file(name: &str) -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(name)
 }
+
+pub(crate) fn start_icon_customized() -> bool {
+    START_ICON.with(|icon| !icon.get().is_null())
+}
+
+unsafe fn load_start_icon(path: &std::path::Path) -> Result<HICON, String> {
+    let path_wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or_default();
+    if extension.eq_ignore_ascii_case("ico") {
+        let size = sc(24);
+        let icon = LoadImageW(null_mut(), path_wide.as_ptr(), IMAGE_ICON, size, size, LR_LOADFROMFILE) as HICON;
+        return if icon.is_null() { Err(format!("Could not load icon file: {}", path.display())) } else { Ok(icon) };
+    }
+    if !extension.eq_ignore_ascii_case("png") {
+        return Err("Choose an ICO or PNG image.".into());
+    }
+    let mut bitmap = null_mut();
+    let status = GdipCreateBitmapFromFile(path_wide.as_ptr(), &mut bitmap);
+    if status != 0 || bitmap.is_null() {
+        if !bitmap.is_null() {
+            GdipDisposeImage(bitmap as *mut GpImage);
+        }
+        return Err(format!("Could not load PNG image (GDI+ status {status})."));
+    }
+    let mut icon = null_mut();
+    let status = GdipCreateHICONFromBitmap(bitmap, &mut icon);
+    GdipDisposeImage(bitmap as *mut GpImage);
+    if status != 0 || icon.is_null() {
+        if !icon.is_null() {
+            DestroyIcon(icon);
+        }
+        return Err(format!("Could not convert PNG image to an icon (GDI+ status {status})."));
+    }
+    Ok(icon)
+}
+
+unsafe fn show_start_icon_error(message: &str) {
+    MessageBoxW(BAR.load(Relaxed) as HWND, wide(message).as_ptr(), wide("WinRust Start icon").as_ptr(), MB_OK | MB_ICONERROR | MB_TOPMOST);
+}
+
+pub(crate) unsafe fn pick_start_icon() {
+    use windows_sys::Win32::UI::Controls::Dialogs::{CommDlgExtendedError, GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW};
+    let mut file = vec![0u16; 32768];
+    let filter: Vec<u16> = "Icon or PNG image\0*.ico;*.png\0Icon files\0*.ico\0PNG images\0*.png\0\0".encode_utf16().collect();
+    let mut dialog: OPENFILENAMEW = zeroed();
+    dialog.lStructSize = size_of::<OPENFILENAMEW>() as u32;
+    dialog.hwndOwner = BAR.load(Relaxed) as HWND;
+    dialog.lpstrFilter = filter.as_ptr();
+    dialog.lpstrFile = file.as_mut_ptr();
+    dialog.nMaxFile = file.len() as u32;
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if GetOpenFileNameW(&mut dialog) == 0 {
+        let error = CommDlgExtendedError();
+        if error != 0 {
+            show_start_icon_error(&format!("Could not open the icon picker (error 0x{error:08X})."));
+        }
+        return;
+    }
+    let end = file.iter().position(|&unit| unit == 0).unwrap_or(file.len());
+    let path = PathBuf::from(std::ffi::OsString::from_wide(&file[..end]));
+    let icon = match load_start_icon(&path) {
+        Ok(icon) => icon,
+        Err(error) => {
+            show_start_icon_error(&error);
+            return;
+        }
+    };
+    let saved_path = path.to_string_lossy();
+    if let Err(error) = std::fs::write(appdata_file("topbar-start-icon.txt"), saved_path.as_bytes()) {
+        DestroyIcon(icon);
+        show_start_icon_error(&format!("Could not save the Start icon setting: {error}"));
+        return;
+    }
+    let previous = START_ICON.replace(icon);
+    if !previous.is_null() {
+        DestroyIcon(previous);
+    }
+    InvalidateRect(BAR.load(Relaxed) as HWND, null(), 0);
+}
+
+pub(crate) unsafe fn reset_start_icon() {
+    match std::fs::remove_file(appdata_file("topbar-start-icon.txt")) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            show_start_icon_error(&format!("Could not reset the Start icon setting: {error}"));
+            return;
+        }
+    }
+    let previous = START_ICON.replace(null_mut());
+    if !previous.is_null() {
+        DestroyIcon(previous);
+    }
+    InvalidateRect(BAR.load(Relaxed) as HWND, null(), 0);
+}
+
+unsafe fn load_saved_start_icon() {
+    match std::fs::read_to_string(appdata_file("topbar-start-icon.txt")) {
+        Ok(saved) if !saved.is_empty() => {
+            let path = PathBuf::from(saved);
+            match load_start_icon(&path) {
+                Ok(icon) => START_ICON.set(icon),
+                Err(error) => {
+                    let message = wide(&format!("topbar: {error}\n"));
+                    OutputDebugStringW(message.as_ptr());
+                }
+            }
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            let message = wide(&format!("topbar: could not read Start icon setting: {error}\n"));
+            OutputDebugStringW(message.as_ptr());
+        }
+    }
+}
+
 fn uses(name: &str) -> u32 {
     USAGE
         .lock()
@@ -262,6 +379,7 @@ thread_local! {
     static BUSY: Cell<bool> = const { Cell::new(false) }; // a fade is still running: the painter asks for another frame
     static BAR_P: Cell<f32> = const { Cell::new(0.0) }; // bar slide: 0 = off screen, 1 = in place
     static BAR_T: Cell<Instant> = Cell::new(Instant::now());
+    static START_ICON: Cell<HICON> = const { Cell::new(null_mut()) };
     static SCALE: Cell<f32> = const { Cell::new(1.0) };
     static FS_WND: Cell<isize> = const { Cell::new(0) }; // the window last seen fullscreen (fullscreen_now)
     static FS_OFF: Cell<u64> = const { Cell::new(0) }; // when a fullscreen window was last missing, ms (0 = it is there)
@@ -2504,6 +2622,12 @@ unsafe fn paint(hwnd: HWND) {
                 fill(dc, r, mix(pal().bg, pal().accent, 0.4), sc(8));
             }
             if i == 0 {
+                let start_icon = START_ICON.get();
+                if !start_icon.is_null() {
+                    let size = sc(24);
+                    DrawIconEx(dc, (r.left + r.right - size) / 2, mid - size / 2, start_icon, size, size, 0, null_mut(), DI_NORMAL);
+                    continue;
+                }
                 // Windows logo in four tiles, lit from the top left; grows a little on hover, squeezes on click
                 let t = ((icon_sc(8) as f32) * (1.0 + 0.12 * th) * (1.0 - 0.2 * tp)) as i32;
                 let (g, cx) = (sc(1).max(1), (r.left + r.right) / 2);
@@ -3651,6 +3775,7 @@ fn main() {
         let dc = GetDC(null_mut());
         SCALE.set(GetDeviceCaps(dc, LOGPIXELSX as i32) as f32 / 96.0);
         ReleaseDC(null_mut(), dc);
+        load_saved_start_icon();
         SHOWN.set(std::fs::read_to_string(appdata_file("topbar-tray.txt")).ok().map(|s| s.lines().map(str::to_string).collect()));
         load_pins();
         fly::init(GetModuleHandleW(null()));

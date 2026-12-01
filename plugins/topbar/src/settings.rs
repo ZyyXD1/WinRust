@@ -182,6 +182,9 @@ pub(crate) unsafe fn buttons_page() {
         fly::MItem::head(t!("Кнопка Пуск", "Start button", ja: "スタート ボタン", pt: "Botão Iniciar", zh: "开始按钮")),
         fly::MItem::new(t!("Вместе с кнопками программ", "With the app buttons", ja: "アプリのボタンと一緒", pt: "Junto com os botões dos aplicativos", zh: "与应用按钮在一起")).on(!st::start_left()),
         fly::MItem::new(t!("Отдельно, в самом углу", "On its own, in the corner", ja: "単独で隅に配置", pt: "Sozinho, no canto", zh: "单独放在角落")).on(st::start_left()),
+        fly::MItem::head(t!("Значок кнопки «Пуск»", "Start button icon", ja: "スタート ボタンのアイコン", pt: "Ícone do botão Iniciar", zh: "开始按钮图标")),
+        fly::MItem::new(t!("Выбрать значок 24x24…", "Choose custom 24x24 icon...", ja: "24x24 のカスタム アイコンを選択…", pt: "Escolher ícone personalizado 24x24...", zh: "选择 24x24 自定义图标…")).on(crate::start_icon_customized()),
+        fly::MItem::new(t!("Логотип Windows по умолчанию", "Use default Windows logo", ja: "既定の Windows ロゴを使用", pt: "Usar o logotipo padrão do Windows", zh: "使用默认 Windows 徽标")).on(!crate::start_icon_customized()),
         fly::MItem::head(t!("Ещё", "Extra", ja: "その他", pt: "Extras", zh: "其他")),
         fly::MItem::new(t!("Кнопка поиска", "Search button", ja: "検索ボタン", pt: "Botão de pesquisa", zh: "搜索按钮")).on(crate::search_shown()),
         fly::MItem::new(t!("Кнопка представления задач", "Task View button", ja: "タスク ビュー ボタン", pt: "Botão Visão de Tarefas", zh: "任务视图按钮")).on(crate::taskview_shown()),
@@ -191,9 +194,11 @@ pub(crate) unsafe fn buttons_page() {
         match i {
             2 | 3 => st::set_align_left(i == 3),
             5 | 6 => st::set_start_left(i == 6),
-            8 => crate::set_search_shown(!crate::search_shown()),
-            9 => crate::set_taskview_shown(!crate::taskview_shown()),
-            10 => crate::set_power_shown(!crate::power_shown()),
+            8 => crate::pick_start_icon(),
+            9 => crate::reset_start_icon(),
+            11 => crate::set_search_shown(!crate::search_shown()),
+            12 => crate::set_taskview_shown(!crate::taskview_shown()),
+            13 => crate::set_power_shown(!crate::power_shown()),
             _ => return style_menu(),
         }
         relook(true);
@@ -348,6 +353,7 @@ pub(crate) unsafe fn reset_page() {
             crate::set_search_shown(true);
             crate::set_taskview_shown(true);
             crate::set_power_shown(true);
+            crate::reset_start_icon();
             relook(true);
         }
         style_menu();
