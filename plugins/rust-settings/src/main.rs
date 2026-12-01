@@ -89,6 +89,7 @@ enum Op {
     Nop, // a live value that does nothing when clicked
     OutDev, // playback device
     InDev,  // recording device
+    SampleRate,
     Night,  // night-light strength
     Proxy,  // asks for the proxy address
     Pac,    // asks for the proxy script address
@@ -280,7 +281,7 @@ fn orient_names() -> [&'static str; 4] {
 
 /// Rows whose value is picked from a list (the others act on a click). Screen modes need a second screen.
 fn listed(op: Op) -> bool {
-    matches!(op, Op::Res | Op::Hz | Op::Orient | Op::Scale | Op::Monitor | Op::Plan | Op::Screen | Op::Sleep | Op::OutDev | Op::InDev | Op::Night | Op::UiLang)
+    matches!(op, Op::Res | Op::Hz | Op::Orient | Op::Scale | Op::Monitor | Op::Plan | Op::Screen | Op::Sleep | Op::OutDev | Op::InDev | Op::SampleRate | Op::Night | Op::UiLang)
         || (matches!(op, Op::Topology) && display::connected() > 1)
 }
 
@@ -311,6 +312,10 @@ fn choices(op: Op) -> Option<(Vec<String>, Option<usize>)> {
         Op::OutDev | Op::InDev => {
             let d = audio::devices(matches!(op, Op::InDev));
             (d.iter().map(|d| d.name.clone()).collect(), d.iter().position(|d| d.default))
+        }
+        Op::SampleRate => {
+            let (formats, current) = (audio::formats(), audio::current_format());
+            (formats.iter().map(|f| f.to_string()).collect(), formats.iter().position(|&f| Some(f) == current))
         }
         Op::Night => (night_labels(), ext::NIGHT_STEPS.iter().position(|&k| k == ext::night_kelvin())),
         Op::Plan => power::plans(),
@@ -382,6 +387,19 @@ unsafe fn choose(hwnd: HWND, op: Op, i: usize) {
         (Op::OutDev | Op::InDev, _) => {
             if let Some(d) = audio::devices(matches!(op, Op::InDev)).get(i) {
                 audio::set_default(&d.id);
+            }
+        }
+        (Op::SampleRate, _) => {
+            if let Some(&f) = audio::formats().get(i) {
+                if audio::current_format() != Some(f) && !audio::set_format(f) {
+                    note(t!(
+                        "Не удалось изменить формат звука.",
+                        "Could not change the audio format.",
+                        ja: "オーディオ形式を変更できませんでした。",
+                        pt: "Não foi possível alterar o formato de áudio.",
+                        zh: "无法更改音频格式。"
+                    ).to_string());
+                }
             }
         }
         (Op::Night, _) => ext::set_night(ext::NIGHT_STEPS.get(i).copied().unwrap_or(0)),
@@ -607,6 +625,7 @@ fn sound_rows() -> Vec<Row> {
     let mut rows = vec![
         head(t!("Вывод", "Output", ja: "出力", pt: "Saída", zh: "输出")),
         Row::Cycle(t!("Устройство вывода", "Output device", ja: "出力デバイス", pt: "Dispositivo de saída", zh: "输出设备").into(), out_dev_text, Op::OutDev),
+        Row::Cycle(t!("Частота дискретизации", "Sample rate", ja: "サンプルレート", pt: "Taxa de amostragem", zh: "采样率").into(), audio::format_text, Op::SampleRate),
         Row::Slider(t!("Громкость", "Volume", ja: "音量", pt: "Volume", zh: "音量").into(), audio::Src::Out),
         Row::Switch(t!("Без звука", "Mute", ja: "ミュート", pt: "Silenciar", zh: "静音").into(), sound_muted, Op::Mute),
         head(t!("Ввод", "Input", ja: "入力", pt: "Entrada", zh: "输入")),
