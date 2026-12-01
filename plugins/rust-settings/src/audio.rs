@@ -2,15 +2,15 @@
 //! default one, and the volume of every app that plays sound. Every call asks for the default device again, so a device change
 //! in Windows is followed. All calls come from the UI thread, which initializes COM in `init`.
 #![allow(non_snake_case)] // the method names of the COM interface below
-use std::{ffi::c_void, ptr::null};
+use std::{ffi::c_void, fmt, ptr::null};
 use windows::{
     Win32::{
         Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
         Media::Audio::{
-            DEVICE_STATE_ACTIVE, EDataFlow, Endpoints::IAudioEndpointVolume, IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume,
+            AUDCLNT_SHAREMODE_EXCLUSIVE, DEVICE_STATE_ACTIVE, EDataFlow, Endpoints::IAudioEndpointVolume, IAudioClient, IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume,
             MMDeviceEnumerator, eCapture, eCommunications, eConsole, eMultimedia, eRender,
         },
-        System::Com::{CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, STGM_READ},
+        System::Com::{CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, STGM_READ},
     },
     core::{GUID, HRESULT, Interface, PCWSTR},
 };
@@ -103,6 +103,141 @@ pub fn set_default(id: &str) -> bool {
         let w: Vec<u16> = id.encode_utf16().chain([0]).collect();
         [eConsole, eMultimedia, eCommunications].iter().all(|r| pc.SetDefaultEndpoint(PCWSTR(w.as_ptr()), r.0).is_ok())
     }
+}
+
+// ---- sample rate and bit depth ----
+// The current format is read and written through the same IPolicyConfig as the default device. Supported choices are probed
+// in exclusive mode, as the Windows sound panel does.
+
+/// One playback format: sample bit depth and sample rate.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct Fmt {
+    pub bits: u16,
+    pub hz: u32,
+}
+
+impl fmt::Display for Fmt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} bit, {} Hz", self.bits, self.hz)
+    }
+}
+
+const BITS: [u16; 3] = [16, 24, 32];
+const RATES: [u32; 6] = [44100, 48000, 88200, 96000, 176400, 192000];
+
+#[repr(C, packed(1))]
+struct WaveFmt {
+    tag: u16,
+    channels: u16,
+    hz: u32,
+    avg_bytes: u32,
+    align: u16,
+    container: u16,
+    cb_size: u16,
+    valid: u16,
+    mask: u32,
+    sub: GUID,
+}
+const _: () = assert!(std::mem::size_of::<WaveFmt>() == 40);
+
+const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
+const KSDATAFORMAT_SUBTYPE_PCM: GUID = GUID::from_u128(0x00000001_0000_0010_8000_00aa00389b71);
+const KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: GUID = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
+
+fn wave(container: u16, valid: u16, hz: u32, channels: u16, mask: u32, float: bool) -> WaveFmt {
+    let align = channels * container / 8;
+    WaveFmt {
+        tag: WAVE_FORMAT_EXTENSIBLE,
+        channels,
+        hz,
+        avg_bytes: hz * align as u32,
+        align,
+        container,
+        cb_size: 22,
+        valid,
+        mask,
+        sub: if float { KSDATAFORMAT_SUBTYPE_IEEE_FLOAT } else { KSDATAFORMAT_SUBTYPE_PCM },
+    }
+}
+
+fn variants(f: Fmt, channels: u16, mask: u32) -> Vec<WaveFmt> {
+    match f.bits {
+        24 => vec![wave(24, 24, f.hz, channels, mask, false), wave(32, 24, f.hz, channels, mask, false)],
+        32 => vec![wave(32, 32, f.hz, channels, mask, false), wave(32, 32, f.hz, channels, mask, true)],
+        b => vec![wave(b, b, f.hz, channels, mask, false)],
+    }
+}
+
+fn policy() -> Option<IPolicyConfig> {
+    unsafe { CoCreateInstance::<_, IPolicyConfig>(&POLICY_CONFIG_CLIENT, None, CLSCTX_ALL).ok() }
+}
+
+fn render_id() -> Option<Vec<u16>> {
+    Some(dev_id(&default_device(false)?)?.encode_utf16().chain([0]).collect())
+}
+
+fn device_format(pc: &IPolicyConfig, id: &[u16]) -> Option<(Fmt, u16, u32)> {
+    unsafe {
+        let mut p: *mut c_void = std::ptr::null_mut();
+        if pc.GetDeviceFormat(PCWSTR(id.as_ptr()), 0, &mut p).is_err() || p.is_null() {
+            return None;
+        }
+        let b = p as *const u8;
+        let tag = b.cast::<u16>().read_unaligned();
+        let channels = b.add(2).cast::<u16>().read_unaligned();
+        let hz = b.add(4).cast::<u32>().read_unaligned();
+        let container = b.add(14).cast::<u16>().read_unaligned();
+        let cb = b.add(16).cast::<u16>().read_unaligned();
+        let extensible = tag == WAVE_FORMAT_EXTENSIBLE && cb >= 22;
+        let valid = if extensible { b.add(18).cast::<u16>().read_unaligned() } else { 0 };
+        let mask = if extensible { b.add(20).cast::<u32>().read_unaligned() } else { 0 };
+        CoTaskMemFree(Some(p as *const c_void));
+        let bits = if valid != 0 { valid } else { container };
+        let mask = if mask != 0 { mask } else { [0, 4, 3][(channels as usize).min(2)] };
+        Some((Fmt { bits, hz }, channels, mask))
+    }
+}
+
+pub fn formats() -> Vec<Fmt> {
+    let (Some(pc), Some(id), Some(dev)) = (policy(), render_id(), default_device(false)) else { return vec![] };
+    let Some((cur, channels, mask)) = device_format(&pc, &id) else { return vec![] };
+    let mut all: Vec<Fmt> = BITS.iter().flat_map(|&bits| RATES.iter().map(move |&hz| Fmt { bits, hz })).collect();
+    if let Ok(client) = unsafe { dev.Activate::<IAudioClient>(CLSCTX_ALL, None) } {
+        let ok: Vec<Fmt> = all
+            .iter()
+            .copied()
+            .filter(|&f| variants(f, channels, mask).iter().any(|w| unsafe {
+                client.IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, (w as *const WaveFmt).cast(), None).0 == 0
+            }))
+            .collect();
+        if !ok.is_empty() {
+            all = ok;
+        }
+    }
+    if !all.contains(&cur) {
+        all.push(cur);
+    }
+    all.sort();
+    all
+}
+
+pub fn current_format() -> Option<Fmt> {
+    device_format(&policy()?, &render_id()?).map(|f| f.0)
+}
+
+pub fn format_text() -> String {
+    current_format().map_or("\u{2014}".into(), |f| f.to_string())
+}
+
+pub fn set_format(f: Fmt) -> bool {
+    let (Some(pc), Some(id)) = (policy(), render_id()) else { return false };
+    let Some((_, channels, mask)) = device_format(&pc, &id) else { return false };
+    variants(f, channels, mask).into_iter().any(|mut w| {
+        let mut mix = wave(32, 32, f.hz, channels, mask, true);
+        unsafe {
+            pc.SetDeviceFormat(PCWSTR(id.as_ptr()), (&mut w as *mut WaveFmt).cast(), (&mut mix as *mut WaveFmt).cast()).is_ok()
+        }
+    })
 }
 
 // ---- apps ----
