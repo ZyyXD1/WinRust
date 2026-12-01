@@ -1,7 +1,7 @@
 //! topbar: shot (split out of main.rs; shares its items through `super::*`).
 use super::*;
 
-/// PrtSc without explorer: the whole desktop (all monitors) to the clipboard and to Pictures\Screenshots\<date time>.png.
+/// PrtSc without explorer: the whole desktop (all monitors) to the clipboard and a temporary PNG.
 /// The system's own capture overlay (ms-screenclip:) does not come up without explorer as the shell. Returns the file name.
 /// `topbar --shot` does the same from a command line.
 pub(crate) unsafe fn screenshot() -> Option<String> {
@@ -22,7 +22,7 @@ pub(crate) unsafe fn screenshot() -> Option<String> {
     save_bitmap(bmp)
 }
 
-/// Saves a screen bitmap as Pictures\Screenshots\Screenshot <date time>.png and puts it on the clipboard (which then owns it).
+/// Saves a screen bitmap under the temporary directory and puts it on the clipboard (which then owns it).
 /// Returns the file name when either worked.
 pub(crate) unsafe fn save_bitmap(bmp: HBITMAP) -> Option<String> {
     use windows_sys::Win32::{
@@ -32,7 +32,7 @@ pub(crate) unsafe fn save_bitmap(bmp: HBITMAP) -> Option<String> {
     let mut t: SYSTEMTIME = zeroed();
     GetLocalTime(&mut t);
     let name = format!("Screenshot {:04}-{:02}-{:02} {:02}-{:02}-{:02}.png", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-    let dir = PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join(r"Pictures\Screenshots");
+    let dir = std::env::temp_dir().join("WinRust").join("Screenshots");
     let _ = std::fs::create_dir_all(&dir);
     let mut gb: *mut GpBitmap = null_mut();
     let mut saved = false;
