@@ -146,6 +146,7 @@ const SYS_BAT_W: i32 = 22; // the battery itself
 const SYS_BAT_PCT: i32 = 40; // the percentage next to it
 const SYS_BAT: i32 = SYS_BAT_W + 8 + SYS_BAT_PCT; // 70: the battery and the percentage
 const SYS_END: i32 = 2; // air after the last icon, inside the pill
+const TRAY_SLOT: i32 = 28;
 const CLOCK_PAD: i32 = 10; // air on each side of the clock block
 const CLOCK_MIN: i32 = 72; // a short date ("1/1/2026") must not make the block hug its edges
 const SYS_GRP: i32 = -11; // hover key of the one pill around wifi + volume + battery (they open the same panel)
@@ -341,7 +342,7 @@ unsafe fn fly_toggle() {
     FHOT.set(-1);
     let scr = GetSystemMetrics(SM_CXSCREEN);
     let (bx, bw) = bar_x_w();
-    let cx = bx + layout(if vert() { axis_len() } else { bw }).apps.0 + sc(12); // above the chevron
+    let cx = bx + layout(if vert() { axis_len() } else { bw }).apps.0 + sc(TRAY_SLOT / 2); // above the chevron
     SetWindowRgn(w, CreateRoundRectRgn(0, 0, fw + 1, fh + 1, rr(12), rr(12)), 1);
     let (x, y) = if vert() { (side_x(fw), (cx - fh / 2).min(GetSystemMetrics(SM_CYSCREEN) - fh - sc(8)).max(sc(8))) } else { ((cx - fw / 2).min(scr - fw - sc(8)).max(sc(8)), pop_y(fh)) };
     TF_ANIM.set((now_ms(), x, y));
@@ -1700,7 +1701,7 @@ fn layout(w: i32) -> Layout {
     let power = (clock.0 - sc(4) - sc(32) * power_keys().len() as i32, clock.0 - sc(4));
     let sys = (power.0 - sc(4) - sys_w(), power.0 - sc(4));
     let wid = (sys.0 - widgets::width(), sys.0);
-    let apps = (wid.0 - sc(24) * tray_count() as i32, wid.0);
+    let apps = (wid.0 - sc(TRAY_SLOT) * tray_count() as i32, wid.0);
     let margin = (w - apps.0) + sc(8); // keep the button group centered and clear of both sides
     let sl = i18n::style::start_left();
     let btns_len = BTNS.with_borrow(|b| b.len()) as i32;
@@ -1708,11 +1709,9 @@ fn layout(w: i32) -> Layout {
     let total_n = btns_len + lead + i32::from(!sl); // Start, when it stays in the app group
     let bw = (((w - 2 * margin + gap) / total_n.max(1)) - gap).clamp(sc(16), sc(44 + [-6, 0, 8][i18n::style::bar_size() as usize % 3]));
     let group_n = total_n - i32::from(sl);
-    // centered on search + (Start if not pinned left) + pins only: opening an unpinned window adds a button on the right instead of shifting left
-    let fixed = (PINS.with_borrow(|p| p.len()) as i32 + lead + if sl { 0 } else { 1 }).min(group_n);
-    // ...but never so far right that the windows' buttons run into the tray: then the whole row shifts left
+    // Center the full button row, but keep its right edge clear of the tray.
     let right_limit = w - margin - (group_n * (bw + gap) - gap);
-    let centered = (w - (fixed * (bw + gap) - gap)) / 2;
+    let centered = (w - (group_n * (bw + gap) - gap)) / 2;
     let start_left_x = sc(6);
     let left_min = if sl { start_left_x + bw + gap } else { sc(6) };
     let x0 = if i18n::style::align_left() { 0 } else { centered }.min(right_limit).max(left_min);
@@ -1747,7 +1746,7 @@ unsafe fn hit(hwnd: HWND, x: i32, y: i32) -> i32 {
         return NONE; // a widget is text only
     }
     if x >= l.apps.0 {
-        return TAPP + (x - l.apps.0) / sc(24);
+        return TAPP + (x - l.apps.0) / sc(TRAY_SLOT);
     }
     let n = BTNS.with_borrow(|b| b.len()) as i32 + lead_count() - i32::from(sl);
     let (d, i) = (x - l.x0, (x - l.x0) / (l.bw + l.gap));
@@ -2278,19 +2277,19 @@ unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
 
     fill(dc, RECT { left: cx - sc(9), top: l.apps.0 - sc(5), right: cx + sc(9), bottom: l.apps.0 - sc(5) + 1 }, pal().line, 0);
 
-    glow(dc, TAPP, hot == TAPP, cell(l.apps.0, sc(24)), pal().bg, pal().hover, sc(8));
+    glow(dc, TAPP, hot == TAPP, cell(l.apps.0, sc(TRAY_SLOT)), pal().bg, pal().hover, sc(8));
     let turn = ease(hv(TF_KEY, IsWindowVisible(TRAYFLY.get()) != 0));
-    chevron(dc, cx, l.apps.0 + sc(12), icon_sc(5), if left { 90.0 } else { 270.0 } + 180.0 * turn, mix(pal().text, pal().accent, turn));
+    chevron(dc, cx, l.apps.0 + sc(TRAY_SLOT / 2), icon_sc(5), if left { 90.0 } else { 270.0 } + 180.0 * turn, mix(pal().text, pal().accent, turn));
     SelectObject(dc, f_txt);
     let bar = bar_idx();
     TAPPS.with_borrow(|t| {
         for (k, &ix) in bar.iter().enumerate() {
             let (i, ti) = (k + 1, &t[ix]);
-            let y = l.apps.0 + i as i32 * sc(24);
-            glow(dc, TAPP + i as i32, hot == TAPP + i as i32, cell(y, sc(24)), pal().bg, pal().hover, sc(8));
+            let y = l.apps.0 + i as i32 * sc(TRAY_SLOT);
+            glow(dc, TAPP + i as i32, hot == TAPP + i as i32, cell(y, sc(TRAY_SLOT)), pal().bg, pal().hover, sc(8));
             if !ti.icon.is_null() {
                 let size = icon_sc(16);
-                icons::draw(dc, cx - size / 2, y + (sc(24) - size) / 2, ti.icon, size);
+                icons::draw(dc, cx - size / 2, y + (sc(TRAY_SLOT) - size) / 2, ti.icon, size);
             }
         }
     });
@@ -2508,22 +2507,22 @@ unsafe fn paint(hwnd: HWND) {
     fill(dc, RECT { left: l.apps.0 - sc(5), top: mid - sc(9), right: l.apps.0 - sc(5) + 1, bottom: mid + sc(9) }, pal().line, 0);
 
     // tray apps
-    glow(dc, TAPP, hot == TAPP, cell(l.apps.0, sc(24)), pal().bg, pal().hover, sc(8));
+    glow(dc, TAPP, hot == TAPP, cell(l.apps.0, sc(TRAY_SLOT)), pal().bg, pal().hover, sc(8));
     SelectObject(dc, f_glyph);
     let open_tf = IsWindowVisible(TRAYFLY.get()) != 0;
     let turn = ease(hv(TF_KEY, open_tf)); // the chevron turns over as the flyout opens, and back
-    let cc = cell(l.apps.0, sc(24));
+    let cc = cell(l.apps.0, sc(TRAY_SLOT));
     chevron(dc, (cc.left + cc.right) / 2, mid, icon_sc(5), if at_top() { 180.0 } else { 0.0 } + 180.0 * turn, mix(pal().text, pal().accent, turn));
     SelectObject(dc, f_txt);
     let bar = bar_idx();
     TAPPS.with_borrow(|t| {
         for (k, &ix) in bar.iter().enumerate() {
             let (i, ti) = (k + 1, &t[ix]);
-            let x = l.apps.0 + i as i32 * sc(24);
-            glow(dc, TAPP + i as i32, hot == TAPP + i as i32, cell(x, sc(24)), pal().bg, pal().hover, sc(8));
+            let x = l.apps.0 + i as i32 * sc(TRAY_SLOT);
+            glow(dc, TAPP + i as i32, hot == TAPP + i as i32, cell(x, sc(TRAY_SLOT)), pal().bg, pal().hover, sc(8));
             if !ti.icon.is_null() {
                 let size = icon_sc(16);
-                icons::draw(dc, x + (sc(24) - size) / 2, mid - size / 2, ti.icon, size);
+                icons::draw(dc, x + (sc(TRAY_SLOT) - size) / 2, mid - size / 2, ti.icon, size);
             }
         }
     });
@@ -3307,7 +3306,7 @@ unsafe fn tip_cx(l: &Layout, h: i32) -> i32 {
         WIFI_I => l.sys.0 + sc(SYS_WIFI / 2),
         VOL_I => l.sys.0 + sc(SYS_WIFI + SYS_VOL / 2),
         BAT_I => l.sys.0 + sc(SYS_WIFI + SYS_VOL + SYS_BAT / 2),
-        t if (TAPP..TAPP + 100).contains(&t) => l.apps.0 + (t - TAPP) * sc(24) + sc(12),
+        t if (TAPP..TAPP + 100).contains(&t) => l.apps.0 + (t - TAPP) * sc(TRAY_SLOT) + sc(TRAY_SLOT / 2),
         i => l.btn_pos(i) + l.bw / 2,
     }
 }
