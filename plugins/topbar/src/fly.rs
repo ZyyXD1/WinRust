@@ -137,6 +137,15 @@ thread_local! {
     static GHOST: Cell<(HWND, u64, (i32, i32))> = const { Cell::new((null_mut(), 0, (0, 0))) }; // the closing flyout: window, start, position
 }
 
+pub(crate) unsafe fn reload_icons() {
+    ICONS.with_borrow_mut(|icons| {
+        for icon in icons.values() {
+            if !icon.is_null() { DestroyIcon(*icon); }
+        }
+        icons.clear();
+    });
+}
+
 /// January..December in the UI language; Japanese and Chinese name the month by its number (see `month_title`).
 fn month_name(m: i32) -> &'static str {
     [
@@ -1866,7 +1875,7 @@ unsafe fn paint(hw: HWND, k: Kind) {
                     let tile = r(14, 12, 48, 46);
                     fill(dc, tile, mix(pal().bg, pal().accent, 0.16), sc(10));
                     if !ic.is_null() {
-                        DrawIconEx(dc, tile.left + sc(5), tile.top + sc(5), *ic, sc(24), sc(24), 0, null_mut(), DI_NORMAL);
+                        icons::draw(dc, tile.left + sc(5), tile.top + sc(5), *ic, sc(24));
                     } else {
                         SelectObject(dc, f_glyph); // no app icon (Style, Language): the menu's own symbol
                         text(dc, glyph, tile, pal().accent, DT_CENTER);
@@ -1901,7 +1910,7 @@ unsafe fn paint(hw: HWND, k: Kind) {
                     // plain text rows: a window's own icon is the only picture; the current choice gets an accent dot
                     let mut lx = rc.left + sc(14);
                     if !it.icon.is_null() {
-                        DrawIconEx(dc, lx, (rc.top + rc.bottom) / 2 - sc(8), it.icon, sc(16), sc(16), 0, null_mut(), DI_NORMAL);
+                        icons::draw(dc, lx, (rc.top + rc.bottom) / 2 - sc(8), it.icon, sc(16));
                         lx += sc(26);
                     }
                     if it.swatch != u32::MAX {
@@ -1996,7 +2005,7 @@ unsafe fn paint(hw: HWND, k: Kind) {
                             })
                         });
                         if !ic.is_null() {
-                            DrawIconEx(dc, rc.left + sc(13), (rc.top + rc.bottom - icon_px()) / 2, ic, icon_px(), icon_px(), 0, null_mut(), DI_NORMAL); // at its loaded size: no stretching
+                            icons::draw(dc, rc.left + sc(13), (rc.top + rc.bottom - icon_px()) / 2, ic, icon_px());
                         }
                         let store = wstr(&app.1).starts_with("shell:");
                         text(dc, &app.0, RECT { left: rc.left + sc(52), top: rc.top, right: rc.right - sc(110), bottom: rc.bottom }, pal().text, DT_LEFT);

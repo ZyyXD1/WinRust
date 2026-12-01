@@ -211,7 +211,7 @@ unsafe fn paint(hwnd: HWND) {
             let ic = if ic.is_null() { b.wins.first().map_or(ic, |&w| icon_of(w)) } else { ic };
             let isz = icon_px().min(bw - sc(6));
             if !ic.is_null() {
-                DrawIconEx(dc, x + (bw - isz) / 2, mid - isz / 2 - sc(2), ic, isz, isz, 0, null_mut(), DI_NORMAL);
+                icons::draw(dc, x + (bw - isz) / 2, mid - isz / 2 - sc(2), ic, isz);
             }
             if !b.wins.is_empty() {
                 let pw = if act { sc(18) } else { sc(6) };
