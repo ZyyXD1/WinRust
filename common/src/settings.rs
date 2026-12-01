@@ -266,12 +266,18 @@ fn own_exe() -> Option<std::path::PathBuf> {
     exe.is_file().then_some(exe)
 }
 
+/// Opens a matching rust-settings page without starting Windows Settings as a fallback.
+pub fn open_own(uri: &str) -> bool {
+    if let (Some(page), Some(exe)) = (own_page(uri), own_exe()) {
+        return Command::new(exe).arg(page).stdin(Stdio::null()).creation_flags(0x0800_0000).spawn().is_ok();
+    }
+    false
+}
+
 /// A second call while the first still waits is harmless.
 pub fn open(uri: &str) {
-    if let (Some(page), Some(exe)) = (own_page(uri), own_exe()) {
-        if Command::new(exe).arg(page).stdin(Stdio::null()).creation_flags(0x0800_0000).spawn().is_ok() {
-            return;
-        }
+    if open_own(uri) {
+        return;
     }
     let uri = uri.to_string();
     std::thread::spawn(move || run(&uri)); // shortcut: dies with the host process, which is long-lived (reshell, topbar)
