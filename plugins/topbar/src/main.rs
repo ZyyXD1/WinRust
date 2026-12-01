@@ -38,7 +38,7 @@ mod wmi;
 use {tray::*, status::*, run::*, shot::*, lang::*, settings::*};
 use windows::{
     Win32::{
-        Media::Audio::{Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender},
+        Media::{Audio::{Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender}, timeBeginPeriod, timeEndPeriod},
         System::Com::{CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile, STGM},
         UI::Shell::{IShellLinkW, ShellLink},
     },
@@ -58,6 +58,7 @@ use windows_sys::Win32::{
     },
     NetworkManagement::WiFi::*,
     System::{
+        Diagnostics::Debug::OutputDebugStringW,
         LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW},
         Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
         SystemInformation::{GetLocalTime, GetTickCount64},
@@ -127,6 +128,9 @@ const CALLBACK: u32 = WM_APP + 1;
 const WM_MOUSELEAVE: u32 = 0x02A3; // not exported under the enabled features
 const NO_WINDOW: u32 = 0x0800_0000;
 const BAR_H: i32 = 40;
+const ANIM_TICK_MS: u32 = 5;
+const EDGE_POLL_MS: u32 = 8;
+const FS_POLL_MS: u32 = 250;
 // hit-test results. Buttons (Start, pins, windows) are >= 0 in left-to-right order; tray apps are TAPP + index.
 const NONE: i32 = -1;
 const SEARCH: i32 = -10;
@@ -348,7 +352,7 @@ unsafe fn fly_toggle() {
     SetLayeredWindowAttributes(w, 0, 0, LWA_ALPHA); // tf_step fades it in
     SetWindowPos(w, HWND_TOPMOST, x, y + tf_slide(0.0), fw, fh, SWP_SHOWWINDOW);
     InvalidateRect(BAR.load(Relaxed) as HWND, null(), 0); // the bar's chevron turns with it
-    SetTimer(w, 1, 15, None);
+    SetTimer(w, 1, ANIM_TICK_MS, None);
     SetForegroundWindow(w); // so that WM_ACTIVATE tells us when the user clicks elsewhere
 }
 
@@ -358,10 +362,10 @@ unsafe fn tf_slide(e: f32) -> i32 {
     if at_top() { -d } else { d }
 }
 
-/// Opening progress 0..1 of the tray flyout, eased, and of its icon `n` (each one starts 25 ms after the previous).
+/// Opening progress 0..1 of the tray flyout; each icon starts 15 ms after the previous.
 unsafe fn tf_progress(n: i32) -> f32 {
     let age = now_ms().saturating_sub(TF_ANIM.get().0) as f32;
-    ease(((age - 25.0 * n as f32) / 200.0).clamp(0.0, 1.0))
+    ease(((age - 15.0 * n as f32) / 150.0).clamp(0.0, 1.0))
 }
 
 unsafe extern "system" fn fly_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -1785,7 +1789,7 @@ unsafe fn hv(key: i32, on: bool) -> f32 {
         let e = m.entry(key).or_insert((0.0, now));
         let dt = now.saturating_sub(e.1).min(50) as f32; // a long pause must not make the first frame jump
         e.1 = now;
-        e.0 = if e.0 < target { (e.0 + dt / 130.0).min(target) } else { (e.0 - dt / 180.0).max(target) };
+        e.0 = if e.0 < target { (e.0 + dt / 80.0).min(target) } else { (e.0 - dt / 110.0).max(target) };
         e.0
     });
     if v != target {
@@ -1849,7 +1853,7 @@ fn bar_off() -> i32 {
 
 unsafe fn bar_anim(hwnd: HWND) {
     BAR_T.set(now_ms());
-    SetTimer(hwnd, 5, 15, None);
+    SetTimer(hwnd, 5, ANIM_TICK_MS, None);
 }
 
 unsafe fn bar_step(hwnd: HWND) {
@@ -1858,7 +1862,7 @@ unsafe fn bar_step(hwnd: HWND) {
     let now = now_ms();
     let dt = now.saturating_sub(BAR_T.replace(now)).min(50) as f32;
     let p = BAR_P.get();
-    let p = if p < target { (p + dt / 380.0).min(target) } else { (p - dt / 240.0).max(target) };
+    let p = if p < target { (p + dt / 260.0).min(target) } else { (p - dt / 180.0).max(target) };
     BAR_P.set(p);
     let shown = p > 0.0 && IsWindowVisible(hwnd) == 0;
     if shown {
@@ -2001,20 +2005,25 @@ unsafe fn fs_update(hwnd: HWND) {
         }
         bar_anim(hwnd);
     }
-    // the 250 ms watch is only needed while the pointer decides (auto-hide, dock, desktop, bar away); otherwise
-    // the foreground event, ABN_FULLSCREENAPP and the 1 s tick call this
+    // Poll quickly while auto-hide waits for the pointer or a flyout is open.
+    // The 250 ms watch is enough for fullscreen / desktop state; foreground events also update it.
     let poll = i18n::style::autohide() || dock() || (!near_fs && desktop_now()) || DESK_HIDE.load(Relaxed) || FULLSCREEN.load(Relaxed) || FS_OFF.get() != 0;
-    if FS_POLL.replace(poll) != poll {
-        if poll {
-            SetTimer(hwnd, 3, 250, None);
-        } else {
-            KillTimer(hwnd, 3);
-        }
-    }
+    let quick_edge = !near_fs && i18n::style::autohide() && (DESK_HIDE.load(Relaxed) || fly::any_open());
+    let interval = if quick_edge { EDGE_POLL_MS } else { FS_POLL_MS };
+    set_fs_timer(hwnd, poll.then_some(interval));
 }
 
 thread_local! {
-    static FS_POLL: Cell<bool> = const { Cell::new(true) }; // timer 3 runs (set in main)
+    static FS_TIMER: Cell<Option<u32>> = const { Cell::new(Some(FS_POLL_MS)) }; // cursor / fullscreen polling interval
+}
+
+unsafe fn set_fs_timer(hwnd: HWND, interval: Option<u32>) {
+    if FS_TIMER.replace(interval) == interval { return; }
+    if let Some(ms) = interval {
+        SetTimer(hwnd, 3, ms, None);
+    } else {
+        KillTimer(hwnd, 3);
+    }
 }
 
 /// SetForegroundWindow that also works when the request comes from a keyboard hook (we have not "received input" then).
@@ -2548,7 +2557,7 @@ unsafe fn paint(hwnd: HWND) {
     DeleteObject(bmp);
     DeleteDC(dc);
     if BUSY.get() {
-        SetTimer(hwnd, 4, 16, None); // next animation frame
+        SetTimer(hwnd, 4, ANIM_TICK_MS, None); // next animation frame
     } else {
         KillTimer(hwnd, 4);
     }
@@ -3441,6 +3450,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             HOT.set(-1);
             if i18n::style::autohide() && !fly::any_open() && !DESK_HIDE.swap(true, Relaxed) {
                 bar_anim(hwnd);
+                set_fs_timer(hwnd, Some(EDGE_POLL_MS));
             }
             InvalidateRect(hwnd, null(), 0);
         }
@@ -3644,12 +3654,18 @@ fn main() {
         BAR.store(hwnd as isize, Relaxed);
         hist::init(hwnd);
         bar_anim(hwnd); // the bar slides in (it starts hidden above the screen)
-        SetTimer(hwnd, 3, 250, None); // fullscreen watch
+        SetTimer(hwnd, 3, FS_POLL_MS, None); // fullscreen watch
         windows_sys::Win32::UI::Accessibility::SetWinEventHook(0x000A, 0x000B, null_mut(), Some(snap_proc), 0, 0, 0); // EVENT_SYSTEM_MOVESIZESTART..END
         // foreground, minimize start/end, create..hide, name, cloaked/uncloaked (2 = WINEVENT_SKIPOWNPROCESS). Not
         // LOCATIONCHANGE: it fires for every caret and cursor move; a fullscreen switch comes as ABN_FULLSCREENAPP and the 1 s tick
         for (a, b) in [(0x0003, 0x0003), (0x0016, 0x0017), (0x8000, 0x8003), (0x800C, 0x800C), (0x8017, 0x8018)] {
             windows_sys::Win32::UI::Accessibility::SetWinEventHook(a, b, null_mut(), Some(win_event), 0, 0, 2);
+        }
+        let timer_period_result = timeBeginPeriod(1);
+        let timer_period_active = timer_period_result == 0;
+        if !timer_period_active {
+            let message = wide(&format!("topbar: timeBeginPeriod(1) failed ({timer_period_result}); animation timers may be less precise\n"));
+            OutputDebugStringW(message.as_ptr());
         }
         thread::spawn(|| {
             let mut hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_hook), GetModuleHandleW(null()), 0);
@@ -3674,6 +3690,13 @@ fn main() {
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
             TranslateMessage(&m);
             DispatchMessageW(&m);
+        }
+        if timer_period_active {
+            let result = timeEndPeriod(1);
+            if result != 0 {
+                let message = wide(&format!("topbar: timeEndPeriod(1) failed ({result})\n"));
+                OutputDebugStringW(message.as_ptr());
+            }
         }
     }
 }
