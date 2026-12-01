@@ -256,6 +256,9 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
         CDDS_PREPAINT => (CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT) as isize,
         CDDS_POSTPAINT => {
             if SendMessageW(list, LVM_GETITEMCOUNT, 0, 0) == 0 {
+                let b = CreateSolidBrush(listbg());
+                FillRect(dc, &cr, b);
+                DeleteObject(b);
                 // an empty folder says so instead of showing a blank list
                 let (f_big, f_txt) = (font(40, 400, winrust_common::style::icon_face()) as HFONT, font(14, 400, ui_face()) as HFONT);
                 SetBkMode(dc, TRANSPARENT as i32);
