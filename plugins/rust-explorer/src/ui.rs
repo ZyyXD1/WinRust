@@ -182,6 +182,21 @@ pub fn style_list(list: HWND) {
     }
 }
 
+pub unsafe fn place_label_edit(list: HWND, edit: HWND, i: usize) {
+    let mut row = RECT { left: LVIR_BOUNDS as i32, ..std::mem::zeroed() };
+    if SendMessageW(list, LVM_GETITEMRECT, i, &mut row as *mut _ as isize) == 0 { return; }
+    let himl = SendMessageW(list, LVM_GETIMAGELIST, LVSIL_SMALL as usize, 0);
+    let (mut iw, mut ih) = (0, 0);
+    ImageList_GetIconSize(himl as _, &mut iw, &mut ih);
+    let mut er: RECT = std::mem::zeroed();
+    if GetWindowRect(edit, &mut er) == 0 { return; }
+    let mut pos = POINT { x: er.left, y: er.top };
+    if ScreenToClient(list, &mut pos) == 0 { return; }
+    let left = row.left + sc(16) + iw + sc(12);
+    let right = row.left + SendMessageW(list, LVM_GETCOLUMNWIDTH, 0, 0) as i32 - sc(8);
+    SetWindowPos(edit, ptr::null_mut(), left, pos.y, (right - left).max(1), er.bottom - er.top, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 pub const ROW_H: i32 = 36;
 
 /// Details rows get ROW_H tall through an empty 1 px wide state image list (a row is as tall as its tallest image).
