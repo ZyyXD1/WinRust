@@ -116,7 +116,7 @@ fn press_t(key: i32) -> f32 {
 }
 
 pub fn font(px: i32, weight: i32, face: &str) -> isize {
-    unsafe { CreateFontW(-sc(px), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, w(face).as_ptr()) as isize }
+    unsafe { CreateFontW(-sc(px), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, winrust_common::style::TEXT_QUALITY as _, 0, w(face).as_ptr()) as isize }
 }
 
 // ---------- window frame ----------

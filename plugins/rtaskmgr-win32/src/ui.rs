@@ -120,7 +120,7 @@ pub struct Fonts {
 
 fn mk(face: &str, px: i32, weight: i32) -> HFONT {
     let w: Vec<u16> = face.encode_utf16().chain(Some(0)).collect();
-    unsafe { CreateFontW(-px, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, w.as_ptr()) }
+    unsafe { CreateFontW(-px, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, winrust_common::style::TEXT_QUALITY as _, 0, w.as_ptr()) }
 }
 
 /// Есть ли в системе шрифт значков Windows 11.

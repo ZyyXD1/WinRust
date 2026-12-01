@@ -20,6 +20,9 @@ pub enum Style {
 
 pub const ALL: [Style; 8] = [Style::Normal, Style::Terminal, Style::Dock, Style::Tiling, Style::Road, Style::Ruby, Style::Win98, Style::Win7];
 
+/// Grayscale anti-aliasing avoids ClearType colour fringes across different panel backgrounds and displays.
+pub const TEXT_QUALITY: u8 = 4;
+
 impl Style {
     pub fn name(self) -> &'static str {
         match self {
