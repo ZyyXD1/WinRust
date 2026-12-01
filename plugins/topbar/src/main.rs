@@ -10,8 +10,9 @@ use std::{
     path::PathBuf,
     process::Command,
     ptr::{null, null_mut},
+    sync::{mpsc, Mutex, OnceLock},
     thread,
-    sync::Mutex,
+    time::{Duration, Instant},
     collections::HashMap,
     sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed},
 };
@@ -48,7 +49,7 @@ use windows_sys::Win32::{
     Foundation::*,
     Globalization::{GetDateFormatW, GetTimeFormatW},
     Graphics::{
-        Dwm::DwmGetWindowAttribute,
+        Dwm::{DwmFlush, DwmGetWindowAttribute},
         Gdi::*,
         GdiPlus::{
             FillModeAlternate, GdipAddPathArc, GdipClosePathFigure, GdipCreateFromHDC, GdipCreatePath, GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteGraphics, GdipDeletePath, GdipFillPath, GdipSetPixelOffsetMode,
@@ -154,6 +155,7 @@ const TRAY_SLOT: i32 = 28;
 const CLOCK_PAD: i32 = 10; // air on each side of the clock block
 const CLOCK_MIN: i32 = 72; // a short date ("1/1/2026") must not make the block hug its edges
 const SYS_GRP: i32 = -11; // hover key of the one pill around wifi + volume + battery (they open the same panel)
+const BAR_ANIM_MSG: u32 = WM_APP + 20;
 const WIN_START: u32 = WM_APP + 10; // posted by the keyboard hook: Win key pressed alone
 const ALT_TAB: u32 = WM_APP + 11; // posted by the keyboard hook: Alt+Tab (wp 1 = Shift held: backwards)
 const ALT_UP: u32 = WM_APP + 12; // posted by the keyboard hook: Alt released while switching (wp 1 = Esc: cancel)
@@ -163,6 +165,10 @@ static EDGE_SHOW: AtomicBool = AtomicBool::new(false);
 static DESK_HIDE: AtomicBool = AtomicBool::new(false); // auto-hide: the pointer is outside the bar and its flyouts
 static WIN_ALONE: AtomicBool = AtomicBool::new(false);
 static BAR: AtomicIsize = AtomicIsize::new(0); // the bar window, for the hook thread
+static BAR_ANIMATING: AtomicBool = AtomicBool::new(false);
+static BAR_FRAME_QUEUED: AtomicBool = AtomicBool::new(false);
+static DWM_FLUSH_FAILED: AtomicBool = AtomicBool::new(false);
+static BAR_ANIM_TX: OnceLock<mpsc::Sender<()>> = OnceLock::new();
 const WIN_NUM: u32 = WM_APP + 15; // posted by the keyboard hook: Win+1..9 (wp 0..8) = the n-th button of the bar
 const WIN_X: u32 = WM_APP + 17; // posted by the keyboard hook: Win+X = our power-user menu (start_menu)
 const NEXT_LANG: u32 = WM_APP + 16; // posted by the keyboard hook: Win+Space with no explorer (wp 1 = Shift held: previous layout)
@@ -255,7 +261,7 @@ thread_local! {
     static HV: RefCell<HashMap<i32, (f32, u64)>> = RefCell::new(HashMap::new()); // hover fade per element: (0..1, last update ms)
     static BUSY: Cell<bool> = const { Cell::new(false) }; // a fade is still running: the painter asks for another frame
     static BAR_P: Cell<f32> = const { Cell::new(0.0) }; // bar slide: 0 = off screen, 1 = in place
-    static BAR_T: Cell<u64> = const { Cell::new(0) };
+    static BAR_T: Cell<Instant> = Cell::new(Instant::now());
     static SCALE: Cell<f32> = const { Cell::new(1.0) };
     static FS_WND: Cell<isize> = const { Cell::new(0) }; // the window last seen fullscreen (fullscreen_now)
     static FS_OFF: Cell<u64> = const { Cell::new(0) }; // when a fullscreen window was last missing, ms (0 = it is there)
@@ -1787,7 +1793,7 @@ unsafe fn hv(key: i32, on: bool) -> f32 {
     let target = if on { 1.0 } else { 0.0 };
     let v = HV.with_borrow_mut(|m| {
         let e = m.entry(key).or_insert((0.0, now));
-        let dt = now.saturating_sub(e.1).min(50) as f32; // a long pause must not make the first frame jump
+        let dt = now.saturating_sub(e.1) as f32;
         e.1 = now;
         e.0 = if e.0 < target { (e.0 + dt / 80.0).min(target) } else { (e.0 - dt / 110.0).max(target) };
         e.0
@@ -1851,18 +1857,63 @@ fn bar_off() -> i32 {
     ((1.0 - ease(BAR_P.get())) * (bar_h() + dock_gap()) as f32) as i32
 }
 
+fn start_bar_anim_worker(hwnd: HWND) {
+    let (tx, rx) = mpsc::channel();
+    if BAR_ANIM_TX.set(tx).is_err() {
+        let message = wide("topbar: animation worker was initialized more than once\n");
+        unsafe { OutputDebugStringW(message.as_ptr()); }
+        return;
+    }
+    let hwnd = hwnd as isize;
+    thread::spawn(move || {
+        while rx.recv().is_ok() {
+            while BAR_ANIMATING.load(Relaxed) {
+                let result = unsafe { DwmFlush() };
+                if result < 0 {
+                    if !DWM_FLUSH_FAILED.swap(true, Relaxed) {
+                        let message = wide(&format!("topbar: DwmFlush failed ({result}); using 5ms animation pacing\n"));
+                        unsafe { OutputDebugStringW(message.as_ptr()); }
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+                if !BAR_ANIMATING.load(Relaxed) {
+                    break;
+                }
+                if !BAR_FRAME_QUEUED.swap(true, Relaxed)
+                    && unsafe { PostMessageW(hwnd as HWND, BAR_ANIM_MSG, 0, 0) } == 0
+                {
+                    BAR_FRAME_QUEUED.store(false, Relaxed);
+                    BAR_ANIMATING.store(false, Relaxed);
+                    let error = unsafe { GetLastError() };
+                    let message = wide(&format!("topbar: posting animation frame failed ({error})\n"));
+                    unsafe { OutputDebugStringW(message.as_ptr()); }
+                    break;
+                }
+            }
+        }
+    });
+}
+
 unsafe fn bar_anim(hwnd: HWND) {
-    BAR_T.set(now_ms());
-    SetTimer(hwnd, 5, ANIM_TICK_MS, None);
+    BAR_T.set(Instant::now());
+    if !BAR_ANIMATING.swap(true, Relaxed) {
+        let started = BAR_ANIM_TX.get().is_some_and(|tx| tx.send(()).is_ok());
+        if !started {
+            BAR_ANIMATING.store(false, Relaxed);
+            let message = wide("topbar: animation worker unavailable; using timer fallback\n");
+            OutputDebugStringW(message.as_ptr());
+            SetTimer(hwnd, 5, ANIM_TICK_MS, None);
+        }
+    }
 }
 
 unsafe fn bar_step(hwnd: HWND) {
     // hides in fullscreen unless a non-D3D app is edge-revealed or a flyout is open; auto-hide also hides it while the pointer is away
     let target = if (FULLSCREEN.load(Relaxed) && !EDGE_SHOW.load(Relaxed) && !fly::any_open()) || (i18n::style::autohide() && DESK_HIDE.load(Relaxed)) { 0.0 } else { 1.0 };
-    let now = now_ms();
-    let dt = now.saturating_sub(BAR_T.replace(now)).min(50) as f32;
+    let now = Instant::now();
+    let dt = now.duration_since(BAR_T.replace(now)).as_secs_f32() * 1000.0;
     let p = BAR_P.get();
-    let p = if p < target { (p + dt / 260.0).min(target) } else { (p - dt / 180.0).max(target) };
+    let p = if p < target { (p + dt / 160.0).min(target) } else { (p - dt / 120.0).max(target) };
     BAR_P.set(p);
     let shown = p > 0.0 && IsWindowVisible(hwnd) == 0;
     if shown {
@@ -1872,6 +1923,7 @@ unsafe fn bar_step(hwnd: HWND) {
     // on top of the other topmost windows only when it comes back; sliding away must not raise it over a fullscreen game
     SetWindowPos(hwnd, HWND_TOPMOST, px, py, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | if shown { 0 } else { SWP_NOZORDER });
     if p == target {
+        BAR_ANIMATING.store(false, Relaxed);
         KillTimer(hwnd, 5);
         if p == 0.0 {
             ShowWindow(hwnd, SW_HIDE); // not just moved away: a hidden bar cannot cover a game
@@ -3339,6 +3391,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     match msg {
         WM_PAINT => paint(hwnd),
         WM_ERASEBKGND => return 1,
+        BAR_ANIM_MSG => {
+            BAR_FRAME_QUEUED.store(false, Relaxed);
+            bar_step(hwnd);
+        }
         WM_TIMER if wp == 2 => {
             KillTimer(hwnd, 2);
             let h = HOT.get();
@@ -3652,6 +3708,7 @@ fn main() {
         announce(); // apps already running re-add their icons to us
         SetTimer(hwnd, 1, 1000, None); // status poll; windows come from win_event
         BAR.store(hwnd as isize, Relaxed);
+        start_bar_anim_worker(hwnd);
         hist::init(hwnd);
         bar_anim(hwnd); // the bar slides in (it starts hidden above the screen)
         SetTimer(hwnd, 3, FS_POLL_MS, None); // fullscreen watch
