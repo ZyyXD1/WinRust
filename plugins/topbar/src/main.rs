@@ -2032,7 +2032,7 @@ unsafe fn bar_step(hwnd: HWND) {
     let now = Instant::now();
     let dt = now.duration_since(BAR_T.replace(now)).as_secs_f32() * 1000.0;
     let p = BAR_P.get();
-    let p = if p < target { (p + dt / 160.0).min(target) } else { (p - dt / 120.0).max(target) };
+    let p = if p < target { (p + dt / 160.0).min(target) } else { (p - dt / 160.0).max(target) };
     BAR_P.set(p);
     let shown = p > 0.0 && IsWindowVisible(hwnd) == 0;
     if shown {
