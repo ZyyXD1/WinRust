@@ -2379,7 +2379,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                         ui::set_renaming(index);
                         if let Some(i) = index { put(list, LVM_REDRAWITEMS, i, i as isize); }
                         let e = SendMessageW(ST.with_borrow(|st| st.list), LVM_GETEDITCONTROL, 0, 0) as HWND;
-                        if e != 0 as HWND { LABEL_OLD.store(SetWindowLongPtrW(e, GWLP_WNDPROC, label_proc as *const () as isize), std::sync::atomic::Ordering::Relaxed); }
+                        if e != 0 as HWND {
+                            if !desk() && !ST.with_borrow(|st| st.thumbs) {
+                                if let Some(i) = index { ui::place_label_edit(list, e, i); }
+                            }
+                            LABEL_OLD.store(SetWindowLongPtrW(e, GWLP_WNDPROC, label_proc as *const () as isize), std::sync::atomic::Ordering::Relaxed);
+                        }
                     }
                     LVN_ENDLABELEDITW => {
                         ui::set_renaming(None);
