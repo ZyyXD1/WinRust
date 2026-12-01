@@ -2373,12 +2373,16 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                         reload(h);
                     }
                     LVN_BEGINLABELEDITW => {
-                        let hdr = ST.with_borrow(|st| usize::try_from((*(lp as *const NMLVDISPINFOW)).item.iItem).ok().and_then(|i| st.rows.get(i)).is_some_and(|r| r.hdr));
-                        if hdr || ST.with_borrow(|st| usize::try_from((*(lp as *const NMLVDISPINFOW)).item.iItem).ok().and_then(|i| st.rows.get(i)).is_some_and(|r| r.name == BIN)) { return 1; } // a heading or the Recycle Bin cannot be renamed
+                        let index = usize::try_from((*(lp as *const NMLVDISPINFOW)).item.iItem).ok();
+                        let blocked = ST.with_borrow(|st| index.and_then(|i| st.rows.get(i)).is_some_and(|r| r.hdr || r.name == BIN));
+                        if blocked { return 1; } // a heading or the Recycle Bin cannot be renamed
+                        ui::set_renaming(index);
+                        if let Some(i) = index { put(list, LVM_REDRAWITEMS, i, i as isize); }
                         let e = SendMessageW(ST.with_borrow(|st| st.list), LVM_GETEDITCONTROL, 0, 0) as HWND;
                         if e != 0 as HWND { LABEL_OLD.store(SetWindowLongPtrW(e, GWLP_WNDPROC, label_proc as *const () as isize), std::sync::atomic::Ordering::Relaxed); }
                     }
                     LVN_ENDLABELEDITW => {
+                        ui::set_renaming(None);
                         let it = &(*(lp as *const NMLVDISPINFOW)).item;
                         if !it.pszText.is_null() {
                             let new = wstr(it.pszText);
