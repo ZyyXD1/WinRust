@@ -156,7 +156,7 @@ const ALT_UP: u32 = WM_APP + 12; // posted by the keyboard hook: Alt released wh
 static SWITCHING: AtomicBool = AtomicBool::new(false); // Alt+Tab switcher open (the hook thread reads it)
 static FULLSCREEN: AtomicBool = AtomicBool::new(false);
 static EDGE_SHOW: AtomicBool = AtomicBool::new(false);
-static DESK_HIDE: AtomicBool = AtomicBool::new(false); // the desktop in front and the pointer away from the bar for 2 s
+static DESK_HIDE: AtomicBool = AtomicBool::new(false); // auto-hide: the pointer is outside the bar and its flyouts
 static WIN_ALONE: AtomicBool = AtomicBool::new(false);
 static BAR: AtomicIsize = AtomicIsize::new(0); // the bar window, for the hook thread
 const WIN_NUM: u32 = WM_APP + 15; // posted by the keyboard hook: Win+1..9 (wp 0..8) = the n-th button of the bar
@@ -252,7 +252,6 @@ thread_local! {
     static BUSY: Cell<bool> = const { Cell::new(false) }; // a fade is still running: the painter asks for another frame
     static BAR_P: Cell<f32> = const { Cell::new(0.0) }; // bar slide: 0 = off screen, 1 = in place
     static BAR_T: Cell<u64> = const { Cell::new(0) };
-    static DESK_T: Cell<u64> = const { Cell::new(0) }; // last moment the bar had a reason to stay on the desktop
     static SCALE: Cell<f32> = const { Cell::new(1.0) };
     static FS_WND: Cell<isize> = const { Cell::new(0) }; // the window last seen fullscreen (fullscreen_now)
     static FS_OFF: Cell<u64> = const { Cell::new(0) }; // when a fullscreen window was last missing, ms (0 = it is there)
@@ -1968,8 +1967,6 @@ unsafe fn fs_update(hwnd: HWND) {
     // edges all the time); Win opens Start, which brings the bar with it
     let mut pt = POINT { x: 0, y: 0 };
     GetCursorPos(&mut pt);
-    // desktop in front: the bar leaves 2 s after the pointer does and comes back at the bottom edge (an open flyout keeps it)
-    let now = now_ms();
     let sh = GetSystemMetrics(SM_CYSCREEN);
     let sw = GetSystemMetrics(SM_CXSCREEN);
     // Ignore raw edge triggers during fullscreen transitions; they can pull the bar over a game.
@@ -1994,13 +1991,8 @@ unsafe fn fs_update(hwnd: HWND) {
     if EDGE_SHOW.swap(edge_show, Relaxed) != edge_show {
         bar_anim(hwnd);
     }
-    if fs || !(i18n::style::autohide() || (!near_fs && desktop_now()) || dock_covered()) || fly::any_open() || over {
-        DESK_T.set(now);
-    }
-    let desk = !fs && now.saturating_sub(DESK_T.get()) >= 2000;
-    if DESK_HIDE.swap(desk, Relaxed) != desk {
-        bar_anim(hwnd);
-    }
+    let hide = !fs && i18n::style::autohide() && !fly::any_open() && !over;
+    if DESK_HIDE.swap(hide, Relaxed) != hide { bar_anim(hwnd); }
     if FULLSCREEN.swap(fs, Relaxed) != fs {
         if fs {
             fly::close_now();
@@ -2023,24 +2015,6 @@ unsafe fn fs_update(hwnd: HWND) {
 
 thread_local! {
     static FS_POLL: Cell<bool> = const { Cell::new(true) }; // timer 3 runs (set in main)
-}
-
-/// The dock is in the way of the window in front (one dragged down under it): it hides like over the
-/// desktop and comes back when the pointer touches the bottom edge.
-unsafe fn dock_covered() -> bool {
-    if !dock() {
-        return false;
-    }
-    let fg = GetForegroundWindow();
-    // a maximized window never hides the dock (it could stay gone until the window was restored)
-    if fg.is_null() || IsIconic(fg) != 0 || IsZoomed(fg) != 0 || fg == BAR.load(Relaxed) as HWND || fly::any_open() {
-        return false;
-    }
-    let mut r: RECT = zeroed();
-    GetWindowRect(fg, &mut r);
-    let (x, w) = bar_x_w();
-    let top = GetSystemMetrics(SM_CYSCREEN) - bar_h() - dock_gap();
-    r.bottom > top && r.right > x && r.left < x + w
 }
 
 /// SetForegroundWindow that also works when the request comes from a keyboard hook (we have not "received input" then).
@@ -3391,7 +3365,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_TIMER if wp == 5 => bar_step(hwnd),
         WIN_START => {
-            DESK_T.set(now_ms());
             DESK_HIDE.store(false, Relaxed);
             fly::toggle(fly::Kind::Start);
             bar_anim(hwnd);
@@ -3466,6 +3439,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_MOUSELEAVE => {
             hide_tip(hwnd);
             HOT.set(-1);
+            if i18n::style::autohide() && !fly::any_open() && !DESK_HIDE.swap(true, Relaxed) {
+                bar_anim(hwnd);
+            }
             InvalidateRect(hwnd, null(), 0);
         }
         WM_MOUSEWHEEL => {
