@@ -23,6 +23,8 @@ pub(crate) unsafe fn style_menu() {
         fly::MItem::head(t!("Панель", "Bar", ja: "バー", pt: "Barra", zh: "任务栏")).sep(),
         fly::MItem::new(t!("Где панель", "Where the bar is", ja: "バーの位置", pt: "Onde fica a barra", zh: "任务栏位置")).hint(side_name(st::side())),
         fly::MItem::new(t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小")).hint(format!("{} · {} %", size_name(st::bar_size()), st::icon_size())),
+        fly::MItem::new(t!("Значок кнопки «Пуск»", "Start button icon", ja: "スタート ボタンのアイコン", pt: "Ícone do botão Iniciar", zh: "开始按钮图标"))
+            .hint(if crate::start_icon_customized() { t!("Пользовательский", "Custom", ja: "カスタム", pt: "Personalizado", zh: "自定义") } else { t!("Windows", "Windows", ja: "Windows", pt: "Windows", zh: "Windows") }),
         fly::MItem::new(t!("Кнопки на панели", "Buttons on the bar", ja: "バーのボタン", pt: "Botões na barra", zh: "任务栏按钮")).hint(if st::align_left() { t!("слева", "left", ja: "左", pt: "à esquerda", zh: "靠左") } else { t!("по центру", "centered", ja: "中央", pt: "no centro", zh: "居中") }),
         fly::MItem::new(t!("Прятать панель, пока она не нужна", "Hide the bar until needed", ja: "必要なときだけバーを表示", pt: "Esconder a barra até ser necessária", zh: "不用时隐藏任务栏")).on(st::autohide()),
         fly::MItem::new(t!("Окна и мониторы", "Windows and monitors", ja: "ウィンドウとモニター", pt: "Janelas e monitores", zh: "窗口与显示器")).hint("›"),
@@ -35,14 +37,15 @@ pub(crate) unsafe fn style_menu() {
         4 => language_page(),
         6 => side_page(),
         7 => size_page(),
-        8 => buttons_page(),
-        9 => {
+        8 => start_icon_page(),
+        9 => buttons_page(),
+        10 => {
             st::set_autohide(!st::autohide()); // the reserved strip comes or goes with it
             relook(true);
             style_menu();
         }
-        10 => windows_page(),
-        11 => reset_page(),
+        11 => windows_page(),
+        12 => reset_page(),
         _ => {}
     });
 }
@@ -182,9 +185,6 @@ pub(crate) unsafe fn buttons_page() {
         fly::MItem::head(t!("Кнопка Пуск", "Start button", ja: "スタート ボタン", pt: "Botão Iniciar", zh: "开始按钮")),
         fly::MItem::new(t!("Вместе с кнопками программ", "With the app buttons", ja: "アプリのボタンと一緒", pt: "Junto com os botões dos aplicativos", zh: "与应用按钮在一起")).on(!st::start_left()),
         fly::MItem::new(t!("Отдельно, в самом углу", "On its own, in the corner", ja: "単独で隅に配置", pt: "Sozinho, no canto", zh: "单独放在角落")).on(st::start_left()),
-        fly::MItem::head(t!("Значок кнопки «Пуск»", "Start button icon", ja: "スタート ボタンのアイコン", pt: "Ícone do botão Iniciar", zh: "开始按钮图标")),
-        fly::MItem::new(t!("Выбрать значок 24x24…", "Choose custom 24x24 icon...", ja: "24x24 のカスタム アイコンを選択…", pt: "Escolher ícone personalizado 24x24...", zh: "选择 24x24 自定义图标…")).on(crate::start_icon_customized()),
-        fly::MItem::new(t!("Логотип Windows по умолчанию", "Use default Windows logo", ja: "既定の Windows ロゴを使用", pt: "Usar o logotipo padrão do Windows", zh: "使用默认 Windows 徽标")).on(!crate::start_icon_customized()),
         fly::MItem::head(t!("Ещё", "Extra", ja: "その他", pt: "Extras", zh: "其他")),
         fly::MItem::new(t!("Кнопка поиска", "Search button", ja: "検索ボタン", pt: "Botão de pesquisa", zh: "搜索按钮")).on(crate::search_shown()),
         fly::MItem::new(t!("Кнопка представления задач", "Task View button", ja: "タスク ビュー ボタン", pt: "Botão Visão de Tarefas", zh: "任务视图按钮")).on(crate::taskview_shown()),
@@ -194,15 +194,32 @@ pub(crate) unsafe fn buttons_page() {
         match i {
             2 | 3 => st::set_align_left(i == 3),
             5 | 6 => st::set_start_left(i == 6),
-            8 => crate::pick_start_icon(),
-            9 => crate::reset_start_icon(),
-            11 => crate::set_search_shown(!crate::search_shown()),
-            12 => crate::set_taskview_shown(!crate::taskview_shown()),
-            13 => crate::set_power_shown(!crate::power_shown()),
+            8 => crate::set_search_shown(!crate::search_shown()),
+            9 => crate::set_taskview_shown(!crate::taskview_shown()),
+            10 => crate::set_power_shown(!crate::power_shown()),
             _ => return style_menu(),
         }
         relook(true);
         buttons_page();
+    });
+}
+
+pub(crate) unsafe fn start_icon_page() {
+    let items = vec![
+        back(),
+        fly::MItem::new(t!("Выбрать значок 24x24…", "Choose custom 24x24 icon...", ja: "24x24 のカスタム アイコンを選択…", pt: "Escolher ícone personalizado 24x24...", zh: "选择 24x24 自定义图标…")).on(crate::start_icon_customized()),
+        fly::MItem::new(t!("Логотип Windows по умолчанию", "Use default Windows logo", ja: "既定の Windows ロゴを使用", pt: "Usar o logotipo padrão do Windows", zh: "使用默认 Windows 徽标")).on(!crate::start_icon_customized()),
+    ];
+    gear_page("\u{E7C4}", t!("Значок кнопки «Пуск»", "Start button icon", ja: "スタート ボタンのアイコン", pt: "Ícone do botão Iniciar", zh: "开始按钮图标"), t!("Файл ICO или PNG; отображается размером 24x24", "Choose an ICO or PNG; displayed at 24x24", ja: "ICO または PNG。24x24 で表示", pt: "ICO ou PNG; exibido em 24x24", zh: "选择 ICO 或 PNG；显示为 24x24"), items, |i| match i {
+        1 => {
+            crate::pick_start_icon();
+            start_icon_page();
+        }
+        2 => {
+            crate::reset_start_icon();
+            start_icon_page();
+        }
+        _ => style_menu(),
     });
 }
 
