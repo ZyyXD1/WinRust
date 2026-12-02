@@ -3575,7 +3575,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         SNIP if wp == 2 => clip_notice(hwnd),
         SNIP => clip::start(),
         VOLKEY => {
-            if wp == 2 { toggle_mute() } else { add_volume(if wp == 0 { 4 } else { -4 }) }
+            if wp == 2 { toggle_mute() } else { add_volume(if wp == 0 { 2 } else { -2 }) }
             KillTimer(hwnd, 2);
             show_tip(vol_tip(), tip_cx(&bar_layout(hwnd), VOL_I));
             SetTimer(hwnd, 6, 1200, None);
