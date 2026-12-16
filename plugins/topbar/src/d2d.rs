@@ -63,7 +63,7 @@ pub(crate) unsafe fn begin(dc: HDC, area: RECT) -> bool {
         }
         let canvas = canvas.as_ref().unwrap();
         unsafe {
-            canvas.target.BindDC(dc as _, &bound)?;
+            canvas.target.BindDC(windows::Win32::Graphics::Gdi::HDC(dc), &bound)?;
         }
         Ok::<(), windows::core::Error>(())
     });
@@ -122,7 +122,7 @@ pub(crate) unsafe fn flush() {
     if !DRAWING.replace(false) {
         return;
     }
-    let result = CANVAS.with_borrow(|canvas| canvas.as_ref().map(|canvas| unsafe { canvas.target.EndDraw() }));
+    let result = CANVAS.with_borrow(|canvas| canvas.as_ref().map(|canvas| unsafe { canvas.target.EndDraw(None, None) }));
     if let Some(Err(error)) = result {
         report("render", &error);
         CANVAS.with_borrow_mut(|canvas| *canvas = None);
