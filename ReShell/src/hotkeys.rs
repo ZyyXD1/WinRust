@@ -14,10 +14,24 @@ static MAXIMIZED_BEFORE_MINIMIZE: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 
 unsafe extern "system" fn window_state(_: HWINEVENTHOOK, event: u32, h: HWND, object: i32, child: i32, _: u32, _: u32) {
     if h.is_null() || object != OBJID_WINDOW || child != CHILDID_SELF as i32 { return; }
-    let restore = track_minimize(&mut MAXIMIZED_BEFORE_MINIMIZE.lock().unwrap(), event, h as isize, unsafe { IsZoomed(h) != 0 });
+    let restore = track_minimize(&mut MAXIMIZED_BEFORE_MINIMIZE.lock().unwrap(), event, h as isize, maximized_state(h));
     if restore {
         unsafe { ShowWindow(h, SW_MAXIMIZE); }
     }
+}
+
+fn maximized_state(h: HWND) -> bool {
+    unsafe {
+        let mut placement: WINDOWPLACEMENT = std::mem::zeroed();
+        placement.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+        let got = GetWindowPlacement(h, &mut placement) != 0;
+        IsZoomed(h) != 0
+            || got && placement_is_maximized(placement.showCmd, placement.flags)
+    }
+}
+
+fn placement_is_maximized(show_cmd: u32, flags: u32) -> bool {
+    show_cmd == SW_SHOWMAXIMIZED as u32 || flags & WPF_RESTORETOMAXIMIZED != 0
 }
 
 fn track_minimize(maximized: &mut Vec<isize>, event: u32, h: isize, is_zoomed: bool) -> bool {
@@ -201,5 +215,13 @@ mod tests {
         assert!(!super::track_minimize(&mut maximized, EVENT_SYSTEM_MINIMIZEEND, 1, false));
         assert!(!super::track_minimize(&mut maximized, EVENT_SYSTEM_MINIMIZESTART, 2, false));
         assert!(!super::track_minimize(&mut maximized, EVENT_SYSTEM_MINIMIZEEND, 2, false));
+    }
+
+    #[test]
+    fn reads_windows_saved_maximize_state() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, WPF_RESTORETOMAXIMIZED};
+        assert!(super::placement_is_maximized(SW_SHOWMAXIMIZED as u32, 0));
+        assert!(super::placement_is_maximized(SW_SHOWMINIMIZED as u32, WPF_RESTORETOMAXIMIZED));
+        assert!(!super::placement_is_maximized(SW_SHOWMINIMIZED as u32, 0));
     }
 }
