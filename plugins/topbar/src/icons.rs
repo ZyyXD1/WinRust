@@ -166,6 +166,7 @@ pub(crate) unsafe fn draw(dc: HDC, x: i32, y: i32, ic: HICON, size: i32) {
     if ic.is_null() || size <= 0 {
         return;
     }
+    super::d2d::flush();
     let small = shrunk(ic, size);
     DrawIconEx(dc, x, y, if small.is_null() { ic } else { small }, size, size, 0, null_mut(), DI_NORMAL);
     if !small.is_null() {

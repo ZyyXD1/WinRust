@@ -35,6 +35,7 @@ mod second; // a bar on every other monitor
 mod notif; // notifications under the calendar
 mod thumbs;
 mod icons;
+mod d2d;
 mod wmi;
 use {tray::*, status::*, run::*, shot::*, lang::*, settings::*};
 use windows::{
@@ -2218,12 +2219,14 @@ pub(crate) unsafe fn bring(w: HWND) {
     }
 }
 
-/// Fills `r` (right / bottom exclusive) in colour `c`; `rad` > 0 rounds the corners (rad = corner diameter), anti-aliased
-/// through GDI+. Plain GDI for square boxes and when GDI+ is not available.
+/// Fills `r` (right / bottom exclusive) in colour `c`; `rad` > 0 rounds corners. GDI+ is the fallback if Direct2D fails.
 unsafe fn fill(dc: HDC, r: RECT, c: u32, rad: i32) {
     let rad = if style().square() { 0 } else { rad };
     let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
     if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    if d2d::fill(r, c, rad) {
         return;
     }
     let mut g: *mut GpGraphics = null_mut();
@@ -2259,6 +2262,7 @@ unsafe fn fill(dc: HDC, r: RECT, c: u32, rad: i32) {
 }
 
 unsafe fn text(dc: HDC, s: &str, mut r: RECT, c: u32, flags: u32) {
+    d2d::flush();
     SetTextColor(dc, c);
     let w = wide(s);
     DrawTextW(dc, w.as_ptr(), -1, &mut r, flags | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
@@ -2574,6 +2578,7 @@ unsafe fn paint(hwnd: HWND) {
     let old = SelectObject(dc, bmp);
     // the background (gradient, facets, hairlines) is the same every frame: drawn once per size / style, then copied
     BitBlt(dc, 0, 0, cr.right, h, bg_layer(wdc, cr), 0, 0, SRCCOPY);
+    let d2d_active = d2d::begin(dc, cr);
     SetBkMode(dc, TRANSPARENT as i32);
     let [f_txt, f_small, f_glyph, f_bold] = bar_fonts();
     let of = SelectObject(dc, f_txt);
@@ -2625,6 +2630,7 @@ unsafe fn paint(hwnd: HWND) {
                 let start_icon = START_ICON.get();
                 if !start_icon.is_null() {
                     let size = sc(24);
+                    d2d::flush();
                     DrawIconEx(dc, (r.left + r.right - size) / 2, mid - size / 2, start_icon, size, size, 0, null_mut(), DI_NORMAL);
                     continue;
                 }
@@ -2728,6 +2734,9 @@ unsafe fn paint(hwnd: HWND) {
     text(dc, &dt, RECT { left: cb.left, top: mid - sc(1), right: cb.right, bottom: cb.bottom }, mix(pal().dim, pal().text, 0.35), DT_CENTER);
     }
 
+    if d2d_active {
+        d2d::end();
+    }
     BitBlt(wdc, 0, 0, cr.right, h, dc, 0, 0, SRCCOPY);
     SelectObject(dc, of);
     SelectObject(dc, old);
