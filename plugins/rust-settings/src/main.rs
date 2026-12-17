@@ -902,11 +902,8 @@ fn track(cw: i32, dpi: i32) -> (i32, i32) {
 }
 
 /// The volume (0..=1) a click or drag at `x` means.
-fn slider_value(x: i32, l: i32, r: i32, snap: i32) -> f32 {
-    let span = (r - l).max(1);
-    if x >= r - snap { return 1.0; }
-    if x <= l + snap { return 0.0; }
-    (((x - l) as f32 / span as f32).clamp(0.0, 1.0) * 100.0).round() / 100.0
+fn slider_value(x: i32, l: i32, r: i32) -> f32 {
+    (((x - l) as f32 / (r - l).max(1) as f32).clamp(0.0, 1.0) * 100.0).round() / 100.0
 }
 
 /// Desktop pixels <-> device pixels of the arrangement picture.
@@ -1308,7 +1305,7 @@ fn click(x: i32, y: i32, cw: i32) -> Option<Act> {
             Row::Cycle(_, _, op) => Some(Act::Do(*op)),
             Row::Slider(_, src) => {
                 let (l, r) = track(cw, a.dpi);
-                (x >= l - p(12) && x <= r + p(12)).then(|| Act::Volume(slider_value(x, l, r, p(10)), *src))
+                (x >= l - p(12) && x <= r + p(12)).then(|| Act::Volume(slider_value(x, l, r), *src))
             }
             Row::Item(_, _, cmd) => Some(Act::Cmd(cmd.clone())),
             Row::Arrange(_) => Some(Act::Arr(x, y)),
@@ -1903,7 +1900,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     let (mut rc, dpi) = (std::mem::zeroed::<RECT>(), APP.with_borrow(|a| a.dpi));
                     GetClientRect(hwnd, &mut rc);
                     let (l, r) = track(rc.right, dpi);
-                    audio::set_volume(src, slider_value((lp & 0xFFFF) as i16 as i32, l, r, 10 * dpi / 96));
+                    audio::set_volume(src, slider_value((lp & 0xFFFF) as i16 as i32, l, r));
                     InvalidateRect(hwnd, null(), 0);
                 }
                 if APP.with_borrow(|a| a.arr.is_some()) {
@@ -2190,12 +2187,10 @@ mod tests {
 
     #[test]
     fn slider_maps_position_to_whole_percent() {
-        assert_eq!(slider_value(100, 100, 300, 10), 0.0);
-        assert_eq!(slider_value(200, 100, 300, 10), 0.5);
-        assert_eq!(slider_value(290, 100, 300, 10), 1.0);
-        assert_eq!(slider_value(900, 100, 300, 10), 1.0); // dragged past the end
-        assert_eq!(slider_value(110, 100, 300, 10), 0.0);
-        assert_eq!(slider_value(-5, 100, 300, 10), 0.0);
+        assert_eq!(slider_value(100, 100, 300), 0.0);
+        assert_eq!(slider_value(200, 100, 300), 0.5);
+        assert_eq!(slider_value(900, 100, 300), 1.0); // dragged past the end
+        assert_eq!(slider_value(-5, 100, 300), 0.0);
     }
 
     #[test]
