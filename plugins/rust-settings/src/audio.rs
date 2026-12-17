@@ -123,7 +123,7 @@ impl fmt::Display for Fmt {
 }
 
 const BITS: [u16; 3] = [16, 24, 32];
-const RATES: [u32; 6] = [44100, 48000, 88200, 96000, 176400, 192000];
+const RATES: [u32; 7] = [44100, 48000, 88200, 96000, 176400, 192000, 384000];
 
 #[repr(C, packed(1))]
 struct WaveFmt {
