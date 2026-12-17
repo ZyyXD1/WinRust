@@ -378,6 +378,15 @@ fn warn(h: HWND, text: &str) {
     unsafe { MessageBoxW(h, w(text).as_ptr(), w("WinRust Explorer").as_ptr(), MB_ICONWARNING) };
 }
 
+fn open_cmd(h: HWND, dir: &Path) {
+    let exe = w("cmd.exe");
+    let dir = w(&dir.to_string_lossy());
+    let result = unsafe { ShellExecuteW(h, ptr::null(), exe.as_ptr(), ptr::null(), dir.as_ptr(), SW_SHOWNORMAL) };
+    if result as isize <= 32 {
+        warn(h, "Could not open Command Prompt in this folder.");
+    }
+}
+
 fn start_pin_file() -> Result<PathBuf, String> {
     env::var_os("APPDATA").map(|p| PathBuf::from(p).join("topbar-start.txt"))
         .ok_or_else(|| "APPDATA is not set".to_string())
@@ -2501,6 +2510,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                     if let Some(q) = text.trim().strip_prefix('?') {
                         if !q.trim().is_empty() { search(h, q.trim()); SetFocus(list); return 0; } // keep the query in the bar
                     } else if p.is_dir() || zipx::split_zip(&p).is_some() { load(h, p); } // also a path inside a .zip
+                    else if text.trim().eq_ignore_ascii_case("cmd") || text.trim().eq_ignore_ascii_case("cmd.exe") { open_cmd(h, &cur_dir()); }
                 }
                 SetWindowTextW(edit, w(&cur_dir().to_string_lossy()).as_ptr()); // also undoes a bad path / Esc
                 SetFocus(list);
