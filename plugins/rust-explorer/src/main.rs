@@ -369,12 +369,43 @@ const MENU_ZIP: u32 = 0x9001;
 const MENU_EXTRACT: u32 = 0x9002;
 const MENU_PIN: u32 = 0x9003;
 const MENU_RENAME: u32 = 0x9004;
+const MENU_START: u32 = 0x9005;
 
 /// True while the window shows the inside of a .zip: read-only, its rows are no files on disk.
 fn in_zip() -> bool { zipx::split_zip(&cur_dir()).is_some() }
 
 fn warn(h: HWND, text: &str) {
     unsafe { MessageBoxW(h, w(text).as_ptr(), w("WinRust Explorer").as_ptr(), MB_ICONWARNING) };
+}
+
+fn start_pin_file() -> Result<PathBuf, String> {
+    env::var_os("APPDATA").map(|p| PathBuf::from(p).join("topbar-start.txt"))
+        .ok_or_else(|| "APPDATA is not set".to_string())
+}
+
+fn start_pinned(path: &Path) -> Result<bool, String> {
+    let file = start_pin_file()?;
+    match fs::read_to_string(file) {
+        Ok(pins) => Ok(pins.lines().any(|p| p.eq_ignore_ascii_case(&path.to_string_lossy()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("Could not read WinRust Start pins: {e}")),
+    }
+}
+
+fn toggle_start_pin(path: &Path) -> Result<(), String> {
+    let file = start_pin_file()?;
+    let mut pins = match fs::read_to_string(&file) {
+        Ok(contents) => contents.lines().map(str::to_string).collect::<Vec<_>>(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("Could not read WinRust Start pins: {e}")),
+    };
+    let path = path.to_string_lossy();
+    if let Some(i) = pins.iter().position(|p| p.eq_ignore_ascii_case(&path)) {
+        pins.remove(i);
+    } else {
+        pins.push(path.into_owned());
+    }
+    fs::write(file, pins.join("\n")).map_err(|e| format!("Could not save WinRust Start pins: {e}"))
 }
 
 /// (archive, archive paths) when every one of `paths` is something inside one and the same .zip.
@@ -485,9 +516,19 @@ fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf]) {
     // the shell menu has no Rename here (it needs the shell's own folder view to answer it): the same edit box as F2
     if paths.len() == 1 { extra.push((MENU_RENAME, t!("Переименовать", "Rename", ja: "名前の変更", pt: "Renomear", zh: "重命名"))); }
     if let [p] = paths { if p.is_dir() { extra.push((MENU_PIN, if ui::pins().contains(p) { t!("Открепить от быстрого доступа", "Unpin from Quick access", ja: "クイック アクセスからピン留めを解除", pt: "Desafixar do Acesso rápido", zh: "从快速访问取消固定") } else { t!("Закрепить в быстром доступе", "Pin to Quick access", ja: "クイック アクセスにピン留め", pt: "Fixar no Acesso rápido", zh: "固定到快速访问") })); } }
+    if let [p] = paths {
+        if p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("lnk")) {
+            match start_pinned(p) {
+                Ok(true) => extra.push((MENU_START, t!("Открепить от меню WinRust", "Unpin from WinRust Start", ja: "WinRust スタートから削除", pt: "Remover do Iniciar do WinRust", zh: "从 WinRust 开始菜单移除"))),
+                Ok(false) => extra.push((MENU_START, t!("Закрепить в меню WinRust", "Pin to WinRust Start", ja: "WinRust スタートにピン留め", pt: "Fixar no Iniciar do WinRust", zh: "固定到 WinRust 开始菜单"))),
+                Err(e) => warn(h, &e),
+            }
+        }
+    }
     let picked = sh::show(h, paths, if jobs::busy() { &[] } else { &extra }).ok().flatten();
     match picked {
         Some(MENU_PIN) => ui::toggle_pin(&paths[0]),
+        Some(MENU_START) => if let Err(e) = toggle_start_pin(&paths[0]) { warn(h, &e); },
         Some(MENU_RENAME) => unsafe {
             let (list, ..) = selected();
             let i = put(list, LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize);
